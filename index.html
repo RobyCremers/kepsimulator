@@ -1,0 +1,2549 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Kidney Exchange Simulator</title>
+  <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: system-ui, -apple-system, sans-serif; background: #f0f4f8; color: #1e293b; min-height: 100vh; }
+
+    /* Header */
+    .app-header {
+      background: linear-gradient(135deg, #1d4ed8 0%, #2563eb 60%, #3b82f6 100%);
+      color: white; padding: 1rem 2rem;
+      display: flex; align-items: center; justify-content: space-between;
+      box-shadow: 0 2px 8px rgba(37,99,235,0.3);
+    }
+    .app-header h1 { font-size: 1.4rem; font-weight: 700; letter-spacing: -0.01em; }
+    .btn-share { background: rgba(255,255,255,0.18); border: 1px solid rgba(255,255,255,0.4);
+      color: white; padding: 0.4rem 1rem; border-radius: 6px; cursor: pointer; font-size: 0.9rem;
+      transition: background 0.15s; }
+    .btn-share:hover { background: rgba(255,255,255,0.3); }
+
+    /* Step navigation */
+    .step-nav { display: flex; background: white; border-bottom: 1px solid #e2e8f0;
+      overflow-x: auto; padding: 0 1rem; }
+    .step-btn { display: flex; align-items: center; gap: 0.5rem; padding: 0.75rem 1.2rem;
+      border: none; background: transparent; cursor: pointer; color: #64748b;
+      font-size: 0.85rem; font-weight: 500; border-bottom: 3px solid transparent;
+      white-space: nowrap; transition: all 0.15s; }
+    .step-btn:hover { color: #2563eb; }
+    .step-btn.active { color: #2563eb; border-bottom-color: #2563eb; }
+    .step-btn.completed { color: #16a34a; }
+    .step-num { width: 22px; height: 22px; border-radius: 50%; background: #e2e8f0;
+      display: flex; align-items: center; justify-content: center; font-size: 0.75rem; font-weight: 700; }
+    .step-btn.active .step-num { background: #2563eb; color: white; }
+    .step-btn.completed .step-num { background: #16a34a; color: white; }
+
+    /* Main content */
+    .main-content { max-width: 1100px; margin: 2rem auto; padding: 0 1rem; }
+    .step-card { background: white; border-radius: 12px; padding: 2rem;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.08); }
+    .step-card h2 { font-size: 1.25rem; font-weight: 700; color: #1e293b; margin-bottom: 0.5rem; }
+    .description { color: #64748b; font-size: 0.9rem; margin-bottom: 1.5rem; line-height: 1.5; }
+
+    /* Type chips */
+    .type-chips { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1rem; }
+    .type-chip { display: flex; align-items: center; gap: 0.3rem; background: #eff6ff;
+      border: 1px solid #bfdbfe; border-radius: 20px; padding: 0.3rem 0.75rem;
+      font-weight: 600; color: #1d4ed8; }
+    .remove-btn { background: none; border: none; cursor: pointer; color: #64748b;
+      font-size: 1rem; line-height: 1; padding: 0 2px; border-radius: 50%; }
+    .remove-btn:hover { background: #fee2e2; color: #dc2626; }
+    .remove-btn:disabled { opacity: 0.3; cursor: not-allowed; }
+    .add-type-form { display: flex; gap: 0.5rem; align-items: center; margin-bottom: 0.5rem; }
+    .add-type-form input { border: 1px solid #e2e8f0; border-radius: 6px; padding: 0.5rem 0.75rem;
+      font-size: 0.9rem; width: 140px; }
+    .add-type-form input:focus { outline: none; border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37,99,235,0.1); }
+
+    /* Buttons */
+    .btn-primary { background: #2563eb; color: white; border: none; padding: 0.5rem 1.2rem;
+      border-radius: 6px; cursor: pointer; font-size: 0.9rem; font-weight: 500;
+      transition: background 0.15s; }
+    .btn-primary:hover { background: #1d4ed8; }
+    .btn-primary:disabled { background: #94a3b8; cursor: not-allowed; }
+    .btn-secondary { background: white; color: #374151; border: 1px solid #e2e8f0;
+      padding: 0.5rem 1.2rem; border-radius: 6px; cursor: pointer; font-size: 0.9rem; font-weight: 500; }
+    .btn-secondary:hover { background: #f8fafc; }
+    .btn-danger { background: #dc2626; color: white; border: none; padding: 0.5rem 1.2rem;
+      border-radius: 6px; cursor: pointer; font-size: 0.9rem; font-weight: 500; }
+    .btn-danger:hover { background: #b91c1c; }
+    .btn-success { background: #16a34a; color: white; border: none; padding: 0.5rem 1.2rem;
+      border-radius: 6px; cursor: pointer; font-size: 0.9rem; font-weight: 500; }
+    .btn-success:hover { background: #15803d; }
+    .btn-link { background: none; border: none; color: #2563eb; cursor: pointer;
+      font-size: inherit; padding: 0; text-decoration: underline; }
+    .btn-link:hover { color: #1d4ed8; }
+
+    /* Matrix tables */
+    .matrix-wrapper { overflow-x: auto; margin-bottom: 1rem; }
+    .matrix-table { border-collapse: collapse; }
+    .matrix-table th, .matrix-table td { padding: 0.4rem 0.5rem; text-align: center; font-size: 0.85rem; }
+    .matrix-table thead th { background: #f8fafc; font-weight: 600; color: #475569;
+      border: 1px solid #e2e8f0; min-width: 80px; }
+    .matrix-table tbody th { background: #f8fafc; font-weight: 600; color: #475569;
+      border: 1px solid #e2e8f0; text-align: left; padding-left: 0.75rem; white-space: nowrap; }
+    .matrix-table td { border: 1px solid #e2e8f0; }
+    .matrix-table td.same { background: #f1f5f9; }
+    .zero-cell { color: #94a3b8; font-style: italic; }
+    .matrix-input { width: 70px; border: 1px solid #e2e8f0; border-radius: 4px;
+      padding: 0.25rem 0.4rem; text-align: center; font-size: 0.85rem; }
+    .matrix-input:focus { outline: none; border-color: #2563eb; }
+
+    /* Utility matrix color coding */
+    .util-0 { background: #fef2f2; }
+    .util-low { background: #fef9c3; }
+    .util-mid { background: #f0fdf4; }
+    .util-high { background: #dcfce7; }
+
+    /* Departure settings */
+    .departure-table { width: 100%; border-collapse: collapse; margin-bottom: 1rem; }
+    .departure-table th { background: #f8fafc; padding: 0.5rem 0.75rem; text-align: left;
+      font-size: 0.85rem; font-weight: 600; color: #475569; border: 1px solid #e2e8f0; }
+    .departure-table td { padding: 0.4rem 0.5rem; border: 1px solid #e2e8f0; text-align: center; }
+    .departure-table td:first-child { text-align: left; padding-left: 0.75rem; font-weight: 600; color: #1d4ed8; }
+    .param-input { width: 80px; border: 1px solid #e2e8f0; border-radius: 4px;
+      padding: 0.25rem 0.4rem; text-align: center; font-size: 0.85rem; }
+    .param-input:focus { outline: none; border-color: #2563eb; }
+
+    /* Simulation parameters */
+    .params-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 1rem; margin-bottom: 1.5rem; }
+    .param-group { display: flex; flex-direction: column; gap: 0.3rem; }
+    .param-group label { font-size: 0.85rem; font-weight: 600; color: #475569; }
+    .param-group input { border: 1px solid #e2e8f0; border-radius: 6px; padding: 0.5rem 0.75rem;
+      font-size: 0.9rem; }
+    .param-group input:focus { outline: none; border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37,99,235,0.1); }
+    .param-group small { color: #94a3b8; font-size: 0.78rem; }
+    .kpair-section { margin-top: 1.5rem; }
+    .kpair-section h3 { font-size: 1rem; font-weight: 600; margin-bottom: 0.75rem; color: #1e293b; }
+    .kpair-table { border-collapse: collapse; font-size: 0.85rem; width: 100%; }
+    .kpair-table th { background: #f8fafc; padding: 0.4rem 0.75rem; border: 1px solid #e2e8f0;
+      font-weight: 600; color: #475569; }
+    .kpair-table td { padding: 0.35rem 0.5rem; border: 1px solid #e2e8f0; vertical-align: middle; }
+    .kpair-table td:first-child { text-align: center; }
+    .kpair-input { width: 52px; border: 1px solid #e2e8f0; border-radius: 4px;
+      padding: 0.25rem 0.4rem; text-align: center; font-size: 0.85rem; }
+    .kpair-input:disabled { background: #f1f5f9; color: #94a3b8; cursor: not-allowed; }
+
+    .self-match-section { margin-top: 2rem; border-top: 1px solid #e2e8f0; padding-top: 1.5rem; }
+    .self-match-section h3 { font-size: 1rem; font-weight: 600; margin-bottom: 0.5rem; color: #1e293b; }
+    .self-match-section .description { margin-bottom: 0.75rem; }
+
+    /* Simulation view */
+    .sim-controls { display: flex; gap: 0.75rem; align-items: center; margin-bottom: 1.5rem;
+      flex-wrap: wrap; }
+    .sim-status { margin-left: auto; font-size: 0.85rem; color: #64748b; }
+    .sim-status.running { color: #2563eb; font-weight: 500; }
+
+    /* Results table */
+    .results-wrapper { overflow-x: auto; border-radius: 8px; border: 1px solid #e2e8f0; }
+    .results-table { border-collapse: collapse; font-size: 0.82rem; width: 100%; min-width: 600px; }
+    .results-table th { background: #f8fafc; padding: 0.5rem 0.6rem; border: 1px solid #e2e8f0;
+      font-weight: 600; color: #475569; white-space: nowrap; text-align: center; }
+    .results-table th.policy-greedy { background: #eff6ff; color: #1d4ed8; }
+    .results-table th.policy-alt { background: #f0fdf4; color: #15803d; }
+    .results-table td { padding: 0.4rem 0.6rem; border: 1px solid #e2e8f0; text-align: center;
+      white-space: nowrap; }
+    .results-table tbody tr:hover { background: #f8fafc; }
+    .results-table td.rep-num { font-weight: 600; color: #475569; }
+    .results-table td.greedy-cell { background: rgba(239,246,255,0.4); }
+    .results-table td.alt-cell { background: rgba(240,253,244,0.4); }
+    .results-table td.status-pending { color: #94a3b8; font-style: italic; }
+    .results-table td.status-done { color: #16a34a; font-weight: 500; }
+
+    /* Progress bar */
+    .progress-bar { width: 80px; height: 8px; background: #e2e8f0; border-radius: 4px;
+      overflow: hidden; display: inline-block; vertical-align: middle; margin-right: 4px; }
+    .progress-fill { height: 100%; background: #2563eb; border-radius: 4px;
+      transition: width 0.3s ease; }
+
+    /* Navigation buttons */
+    .step-nav-buttons { display: flex; justify-content: space-between; margin-top: 1.5rem; padding-top: 1.5rem;
+      border-top: 1px solid #e2e8f0; }
+
+    /* Error / info */
+    .error { color: #dc2626; font-size: 0.85rem; margin-top: 0.25rem; }
+    .info-box { background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px;
+      padding: 0.75rem 1rem; font-size: 0.85rem; color: #1d4ed8; margin-bottom: 1rem; }
+
+    /* Modal */
+    .modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.4);
+      display: flex; align-items: center; justify-content: center; z-index: 1000; }
+    .modal-card { background: white; border-radius: 12px; padding: 2rem; max-width: 520px; width: 90%;
+      box-shadow: 0 20px 60px rgba(0,0,0,0.2); }
+    .modal-card h3 { font-size: 1.1rem; font-weight: 700; margin-bottom: 0.75rem; }
+    .modal-card p { color: #64748b; font-size: 0.9rem; margin-bottom: 1rem; }
+    .url-row { display: flex; gap: 0.5rem; margin-bottom: 1rem; }
+    .url-input { flex: 1; border: 1px solid #e2e8f0; border-radius: 6px; padding: 0.5rem 0.75rem;
+      font-size: 0.8rem; color: #475569; background: #f8fafc; }
+    .copy-success { color: #16a34a; font-size: 0.85rem; font-weight: 500; }
+    .modal-footer { display: flex; justify-content: space-between; align-items: center; }
+
+    .results-table tr.avg-row td { background: #f0f9ff; font-weight: 700; border-top: 2px solid #2563eb; }
+    .results-table tr.avg-row td.greedy-cell { background: rgba(219,234,254,0.8); }
+    .results-table tr.avg-row td.alt-cell { background: rgba(187,247,208,0.8); }
+    .toggle-label { display: flex; align-items: center; gap: 0.4rem; font-size: 0.85rem;
+      cursor: pointer; color: #475569; user-select: none; }
+    .toggle-label input[type=checkbox] { width: 15px; height: 15px; cursor: pointer; accent-color: #2563eb; }
+
+    /* Type toggle buttons */
+    .type-toggles { display: flex; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 1rem; }
+    .type-toggle-btn { min-width: 70px; padding: 0.55rem 1.2rem; border: 2px solid #e2e8f0;
+      border-radius: 8px; background: white; color: #64748b; font-size: 1rem; font-weight: 700;
+      cursor: pointer; transition: all 0.15s; }
+    .type-toggle-btn.active { border-color: #2563eb; background: #eff6ff; color: #1d4ed8; }
+    .type-toggle-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+    .type-toggle-btn:not(:disabled):hover { border-color: #93c5fd; }
+
+    /* Column toggle panel */
+    .col-toggle-panel { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px;
+      padding: 0.6rem 1rem; margin-bottom: 1rem; display: flex; flex-wrap: wrap; gap: 0.75rem 1.25rem;
+      align-items: center; }
+    .col-toggle-panel label { display: flex; align-items: center; gap: 0.4rem; font-size: 0.85rem;
+      cursor: pointer; color: #475569; user-select: none; }
+    .col-toggle-panel label input[type=checkbox] { width: 15px; height: 15px; cursor: pointer; accent-color: #2563eb; }
+    .col-toggle-sep { border-left: 1px solid #e2e8f0; height: 1.2em; }
+
+    /* Difference table */
+    .diff-table { border-collapse: collapse; font-size: 0.82rem; width: 100%; min-width: 400px; }
+    .diff-table th { background: #f8fafc; padding: 0.5rem 0.6rem; border: 1px solid #e2e8f0;
+      font-weight: 600; color: #475569; white-space: nowrap; text-align: center; }
+    .diff-table th.diff-header { background: #faf5ff; color: #6d28d9; }
+    .diff-table td { padding: 0.4rem 0.6rem; border: 1px solid #e2e8f0; text-align: center;
+      white-space: nowrap; }
+    .diff-table td.diff-cell { background: rgba(245,243,255,0.5); }
+    .diff-table tr.diff-avg-row td { background: rgba(237,233,254,0.7); font-weight: 700; }
+    .diff-table tr.diff-std-row td { background: #faf5ff; color: #6d28d9; font-style: italic; }
+
+    /* Misc */
+    .section-note { font-size: 0.8rem; color: #94a3b8; margin-top: 0.25rem; }
+    .dash { color: #cbd5e1; }
+
+    /* Valid matches panel */
+    .matches-panel { margin-top: 2rem; padding-top: 1.5rem; border-top: 1px solid #e2e8f0; }
+    .matches-panel h3 { font-size: 1rem; font-weight: 600; color: #1e293b; margin-bottom: 0.75rem; }
+    .matches-table { border-collapse: collapse; font-size: 0.84rem; width: 100%; }
+    .matches-table th { background: #f8fafc; padding: 0.45rem 0.75rem; border: 1px solid #e2e8f0;
+      font-weight: 600; color: #475569; white-space: nowrap; }
+    .matches-table td { padding: 0.4rem 0.75rem; border: 1px solid #e2e8f0; }
+    .matches-table tbody tr:hover { background: #f8fafc; }
+    .badge { display: inline-block; padding: 0.15rem 0.5rem; border-radius: 10px;
+      font-size: 0.75rem; font-weight: 600; }
+    .badge-2way { background: #eff6ff; color: #1d4ed8; }
+    .badge-3way { background: #faf5ff; color: #7c3aed; }
+    .badge-4way { background: #fff7ed; color: #c2410c; }
+    .badge-5way { background: #fff1f2; color: #be123c; }
+    .badge-self { background: #f0fdf4; color: #15803d; }
+    .pairs-list { display: flex; gap: 0.3rem; flex-wrap: wrap; align-items: center; }
+    .pair-tag { background: #f1f5f9; border: 1px solid #e2e8f0; border-radius: 4px;
+      padding: 0.1rem 0.4rem; font-family: monospace; font-size: 0.8rem; color: #334155; }
+    .arrow { color: #94a3b8; font-size: 0.75rem; }
+
+    /* Match usage section */
+    .usage-section { margin-top: 2rem; padding-top: 1.5rem; border-top: 1px solid #e2e8f0; }
+    .usage-section h3 { font-size: 1rem; font-weight: 600; color: #1e293b; margin-bottom: 0.5rem; }
+    .usage-section p.desc { color: #64748b; font-size: 0.85rem; margin-bottom: 1rem; }
+    .usage-table { border-collapse: collapse; font-size: 0.83rem; width: 100%; }
+    .usage-table th { background: #f8fafc; padding: 0.45rem 0.6rem; border: 1px solid #e2e8f0;
+      font-weight: 600; color: #475569; white-space: nowrap; text-align: center; }
+    .usage-table th.policy-greedy { background: #eff6ff; color: #1d4ed8; }
+    .usage-table th.policy-alt { background: #f0fdf4; color: #15803d; }
+    .usage-table td { padding: 0.4rem 0.6rem; border: 1px solid #e2e8f0; }
+    .usage-table td.greedy-cell { background: rgba(239,246,255,0.4); text-align: right; }
+    .usage-table td.alt-cell { background: rgba(240,253,244,0.4); text-align: right; }
+    .usage-bar-wrap { display: flex; align-items: center; gap: 0.4rem; justify-content: flex-end; }
+    .usage-bar { height: 8px; border-radius: 3px; min-width: 2px; transition: width 0.3s; }
+    .usage-bar.greedy { background: #3b82f6; }
+    .usage-bar.alt { background: #22c55e; }
+    .usage-pct { font-variant-numeric: tabular-nums; min-width: 40px; text-align: right; }
+
+    /* k-pair / k-self global controls */
+    .kpair-global { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;
+      margin-bottom: 0.75rem; font-size: 0.85rem; }
+    .kpair-global select { border: 1px solid #e2e8f0; border-radius: 4px;
+      padding: 0.25rem 0.4rem; font-size: 0.85rem; background: white; }
+    .kpair-global select:focus { outline: none; border-color: #2563eb; }
+    .kpair-global-sep { border-left: 1px solid #cbd5e1; height: 1.4em; margin: 0 0.25rem; }
+
+    /* Matching mode / seed controls */
+    .sim-controls-row { display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap; margin-bottom:0.85rem; }
+    .btn-mode { padding:0.35rem 0.9rem; border-radius:6px; border:1px solid #cbd5e1;
+      background:white; color:#475569; font-size:0.85rem; cursor:pointer; transition:all .15s; }
+    .btn-mode:hover { border-color:#94a3b8; background:#f8fafc; }
+    .btn-mode.active { background:#eff6ff; border-color:#2563eb; color:#1d4ed8; font-weight:600; }
+    .seed-input { border:1px solid #e2e8f0; border-radius:6px; padding:0.35rem 0.75rem;
+      font-size:0.9rem; width:200px; }
+    .seed-set-badge { font-size:0.8rem; color:#16a34a; font-weight:600; }
+
+    /* k-pair collapsible */
+    .kpair-collapse-header { display:flex; align-items:center; gap:1rem; margin-bottom:0.5rem; }
+
+    /* Sensitivity analysis page */
+    .sens-controls { display:flex; flex-wrap:wrap; gap:0.75rem; align-items:flex-end; margin-bottom:1.25rem; }
+    .sens-controls label { display:block; font-size:0.8rem; color:#64748b; margin-bottom:0.2rem; }
+    .sens-controls input, .sens-controls select { border:1px solid #e2e8f0; border-radius:6px;
+      padding:0.35rem 0.65rem; font-size:0.9rem; width:120px; }
+    .sens-chart-wrap { position:relative; margin-bottom:1.5rem; }
+    .sens-chart-wrap svg { display:block; }
+    .sens-legend { display:flex; gap:1.5rem; font-size:0.82rem; margin-bottom:0.4rem; }
+    .sens-legend-dot { display:inline-block; width:12px; height:12px; border-radius:50%; margin-right:4px; vertical-align:middle; }
+    .sens-slider-row { display:flex; align-items:center; gap:1rem; margin-top:0.75rem; flex-wrap:wrap; }
+    .sens-slider-row input[type=range] { flex:1; min-width:150px; max-width:400px; }
+    .sens-result-badge { background:#f1f5f9; border:1px solid #e2e8f0; border-radius:6px;
+      padding:0.4rem 0.8rem; font-size:0.85rem; display:inline-flex; gap:1rem; flex-wrap:wrap; }
+    .sens-progress { background:#e2e8f0; border-radius:4px; height:8px; margin-bottom:0.75rem; }
+    .sens-progress-bar { background:#2563eb; height:8px; border-radius:4px; transition:width .3s; }
+  </style>
+</head>
+<body>
+<div id="app">
+
+  <!-- ── Header ── -->
+  <header class="app-header">
+    <h1>🫀 Kidney Exchange Simulator</h1>
+    <button class="btn-share" @click="openShare">🔗 Share Settings</button>
+  </header>
+
+  <!-- ── Step navigation tabs ── -->
+  <nav class="step-nav">
+    <button v-for="step in steps" :key="step.id"
+            :class="['step-btn', { active: currentStep === step.id, completed: currentStep > step.id }]"
+            @click="currentStep = step.id">
+      <span class="step-num">{{ step.id }}</span>
+      <span class="step-label">{{ step.label }}</span>
+    </button>
+  </nav>
+
+  <main class="main-content">
+    <div class="step-card">
+
+      <!-- ════════════════════════════════════════════
+           STEP 1 — Types
+           ════════════════════════════════════════════ -->
+      <template v-if="currentStep === 1">
+        <h2>Define Types</h2>
+        <p class="description">
+          Toggle which ABO blood types are active. At least 2 must remain selected.
+          Active types are used for all (patient, donor) pair combinations in the simulation.
+        </p>
+
+        <div class="type-toggles">
+          <button v-for="t in ['A', 'B', 'AB', 'O']" :key="t"
+                  :class="['type-toggle-btn', { active: settings.types.includes(t) }]"
+                  @click="toggleType(t)"
+                  :disabled="settings.types.includes(t) && settings.types.length <= 2"
+                  :title="settings.types.includes(t) && settings.types.length <= 2 ? 'Need at least 2 types' : ''">
+            {{ t }}
+          </button>
+        </div>
+        <p v-if="typeError" class="error">{{ typeError }}</p>
+      </template>
+
+      <!-- ════════════════════════════════════════════
+           STEP 2 — Arrival Rates
+           ════════════════════════════════════════════ -->
+      <template v-if="currentStep === 2">
+        <h2>Arrival Rates</h2>
+        <p class="description">
+          Poisson arrival rate (expected pairs per round) for each (patient, donor) combination.
+          Same-type pairs always have rate 0; they can do a direct transplant.
+          Change <strong>Total arrivals per round</strong> to scale all rates proportionally,
+          or edit individual cells to adjust a specific rate directly.
+        </p>
+        <div class="param-group" style="margin-bottom:1.25rem;max-width:320px">
+          <label>Total arrivals per round</label>
+          <input type="number" v-model.number="settings.totalArrivals"
+                 @change="onTotalArrivalsChange" min="1" step="10"
+                 style="border:1px solid #e2e8f0;border-radius:6px;padding:0.5rem 0.75rem;font-size:0.9rem;width:100%">
+          <small style="color:#94a3b8;font-size:0.78rem">Scales all rates proportionally using the default distribution weights.</small>
+        </div>
+        <div class="matrix-wrapper">
+          <table class="matrix-table">
+            <thead>
+              <tr>
+                <th class="corner">Patient ↓ / Donor →</th>
+                <th v-for="donor in settings.types" :key="donor">{{ donor }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="patient in settings.types" :key="patient">
+                <th>{{ patient }}</th>
+                <td v-for="donor in settings.types" :key="donor"
+                    :class="{ same: patient === donor }">
+                  <span v-if="patient === donor" class="zero-cell">0</span>
+                  <input v-else type="number" class="matrix-input"
+                         :value="settings.arrivalRates[patient+'_'+donor] || 0"
+                         @input="onArrivalRateInput(patient+'_'+donor, $event.target.value)"
+                         min="0" step="0.1">
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="section-note">Larger values → more pairs arrive per round on average.</p>
+      </template>
+
+      <!-- ════════════════════════════════════════════
+           STEP 3 — Utility Matrix
+           ════════════════════════════════════════════ -->
+      <template v-if="currentStep === 3">
+        <h2>Utility Matrix</h2>
+        <p class="description">
+          Payoff for a patient of a given type receiving a kidney from a donor of a given type
+          in an exchange cycle. <strong>0 = incompatible / should not be matched; 1 = best match.</strong>
+          In the cyclic exchange model, each patient always receives a same-type donor, so the
+          diagonal values determine match quality. Off-diagonal values gate which exchanges are valid.
+        </p>
+        <div class="matrix-wrapper">
+          <table class="matrix-table">
+            <thead>
+              <tr>
+                <th class="corner">Patient ↓ / Donor →</th>
+                <th v-for="donor in settings.types" :key="donor">{{ donor }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="patient in settings.types" :key="patient">
+                <th>{{ patient }}</th>
+                <td v-for="donor in settings.types" :key="donor"
+                    :class="utilCellClass(patient, donor)">
+                  <input type="number" class="matrix-input"
+                         :value="getUtil(patient, donor)"
+                         @input="setUtil(patient, donor, $event.target.value)"
+                         min="0" max="1" step="0.05">
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="section-note">Green = high utility, yellow = medium, red = zero (incompatible).</p>
+
+        <!-- Maximum cycle length K — above valid matches panel -->
+        <div style="margin-top:1.5rem;padding-top:1.5rem;border-top:1px solid #e2e8f0;margin-bottom:0.5rem">
+          <h3 style="font-size:1rem;font-weight:600;color:#1e293b;margin-bottom:0.5rem">Maximum Cycle Length K</h3>
+          <p class="description" style="margin-bottom:0.75rem">
+            Choose the largest allowed exchange cycle. K = 2: only 2-way cycles; K = 3: up to 3-way;
+            K = 4: up to 4-way.
+            Dominated cycles are always removed: a cycle is dominated when its pairs can be
+            partitioned into any number of groups each forming a smaller feasible cycle
+            (including self-cycles for self-match-enabled pairs).
+            <strong>Note: it has been verified that no non-dominated 5-cycles exist for any ABO configuration
+            (with or without self-matching), so K = 5 is not offered.</strong>
+          </p>
+          <div style="display:flex;gap:1.5rem;flex-wrap:wrap">
+            <label class="toggle-label" style="font-size:0.9rem">
+              <input type="radio" v-model.number="settings.maxCycleLength" :value="2"> K = 2 &nbsp;(2-way only)
+            </label>
+            <label class="toggle-label" style="font-size:0.9rem">
+              <input type="radio" v-model.number="settings.maxCycleLength" :value="3"> K = 3 &nbsp;(up to 3-way)
+            </label>
+            <label class="toggle-label" style="font-size:0.9rem">
+              <input type="radio" v-model.number="settings.maxCycleLength" :value="4"> K = 4 &nbsp;(up to 4-way)
+            </label>
+          </div>
+        </div>
+
+        <!-- Self-matching per pair (enable / disable) -->
+        <div style="margin-top:1.5rem;padding-top:1.5rem;border-top:1px solid #e2e8f0">
+          <h3 style="font-size:1rem;font-weight:600;color:#1e293b;margin-bottom:0.5rem">Self-Matching per Pair</h3>
+          <p class="description" style="margin-bottom:0.75rem">
+            A self-compatible pair (utility &gt; 0) can transplant directly without entering an exchange cycle.
+            Enable or disable self-matching here for each eligible pair.
+            Enabling a pair as a self-match also affects which larger cycles are considered dominated
+            (a cycle whose pairs can be covered by smaller cycles + enabled self-cycles will be removed).
+          </p>
+          <div v-if="selfMatchEligiblePairs.length === 0" style="color:#94a3b8;font-size:0.9rem;padding:0.5rem 0;">
+            No eligible pairs; set utility &gt; 0 on the diagonal entries above.
+          </div>
+          <div v-else class="matrix-wrapper">
+            <table class="kpair-table">
+              <thead>
+                <tr>
+                  <th>Patient</th>
+                  <th>Donor</th>
+                  <th>Utility (self)</th>
+                  <th>Allow self-matching</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="pk in selfMatchEligiblePairs" :key="pk.key">
+                  <td>{{ pk.patient }}</td>
+                  <td>{{ pk.donor }}</td>
+                  <td style="text-align:center">{{ getUtil(pk.patient, pk.donor).toFixed(2) }}</td>
+                  <td style="text-align:center">
+                    <input type="checkbox"
+                           :checked="settings.selfMatchEnabled[pk.key]"
+                           @change="settings.selfMatchEnabled[pk.key] = $event.target.checked">
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Valid matches derived from current utility matrix -->
+        <div class="matches-panel">
+          <h3>Valid Exchange Cycles <span style="color:#94a3b8;font-weight:400;font-size:0.85rem">({{ validMatches.length }} total, dominated cycles removed)</span></h3>
+          <p class="description" style="margin-bottom:1rem;">
+            Cycles where every cross-donation has strictly positive utility.
+            Dominated cycles (those whose pairs can be partitioned into any number of smaller feasible cycles,
+            including self-cycles for enabled self-match pairs) are automatically excluded.
+            Sorted by descending average utility.
+          </p>
+          <div v-if="validMatches.length" class="matrix-wrapper">
+            <table class="matches-table">
+              <thead>
+                <tr>
+                  <th style="text-align:left">Type</th>
+                  <th style="text-align:left">Exchange Cycle (pairs involved)</th>
+                  <th>Avg Utility</th>
+                  <th>Priority</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="(m, idx) in validMatches" :key="m.label">
+                  <td><span :class="['badge', cycleBadgeClass(m.cycleType)]">{{ m.cycleType }}</span></td>
+                  <td>
+                    <div class="pairs-list">
+                      <template v-for="(pair, pi) in m.pairs" :key="pair">
+                        <span class="arrow" v-if="pi > 0">→</span>
+                        <span class="pair-tag">{{ pair.replace('_', ' / ') }}</span>
+                      </template>
+                    </div>
+                  </td>
+                  <td style="text-align:center">{{ m.avgUtil.toFixed(3) }}</td>
+                  <td style="text-align:center;color:#64748b">#{{ idx + 1 }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p v-else style="color:#94a3b8;font-size:0.9rem;">
+            No valid (non-dominated) cycles; ensure at least two pair types can exchange compatible donors.
+          </p>
+        </div>
+      </template>
+
+      <!-- ════════════════════════════════════════════
+           STEP 4 — Departure Settings
+           ════════════════════════════════════════════ -->
+      <template v-if="currentStep === 4">
+        <h2>Departure Settings</h2>
+        <p class="description">
+          After each matching round, unmatched patients may leave the system.
+          Set the per-round dropout probability and the utility penalty for remaining unmatched.
+        </p>
+        <table class="departure-table">
+          <thead>
+            <tr>
+              <th>Patient Type</th>
+              <th>Dropout Probability</th>
+              <th>Unmatched Penalty (utility)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="t in settings.types" :key="t">
+              <td>{{ t }}</td>
+              <td>
+                <input type="number" class="param-input"
+                       :value="settings.departureProbs[t] ?? 0.2"
+                       @input="settings.departureProbs[t] = parseFloat($event.target.value) || 0"
+                       min="0" max="1" step="0.05">
+              </td>
+              <td>
+                <input type="number" class="param-input"
+                       :value="settings.departurePenalties[t] ?? 1"
+                       @input="settings.departurePenalties[t] = parseFloat($event.target.value) || 0"
+                       min="0" step="0.1">
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <p class="section-note">
+          Dropout is sampled as Binomial(remaining pairs, probability) per round.
+        </p>
+      </template>
+
+      <!-- ════════════════════════════════════════════
+           STEP 5 — Simulation Parameters
+           ════════════════════════════════════════════ -->
+      <template v-if="currentStep === 5">
+        <h2>Simulation Parameters</h2>
+        <p class="description">
+          Configure the number of rounds and repetitions, then set the
+          <em>k</em><sub>pair</sub> thresholds for the alternative policy.
+          For each valid exchange cycle you can specify, per pair type involved in that cycle,
+          a threshold below which the cycle is withheld.
+          You can also configure <em>k</em><sub>self</sub> safety-stock levels that delay
+          self-matching until enough pairs of a given type have accumulated.
+        </p>
+
+        <div class="params-grid">
+          <div class="param-group">
+            <label>Warm-up Rounds</label>
+            <input type="number" v-model.number="settings.warmupRounds" min="0" step="1">
+            <small>Rounds discarded before tracking starts (per repetition)</small>
+          </div>
+          <div class="param-group">
+            <label>Simulation Rounds</label>
+            <input type="number" v-model.number="settings.simRounds" min="1" step="10">
+            <small>Data-collection rounds after warm-up (per repetition)</small>
+          </div>
+          <div class="param-group">
+            <label>Repetitions</label>
+            <input type="number" v-model.number="settings.numRepetitions" min="1" step="1">
+            <small>Independent simulation runs (one row per repetition in results)</small>
+          </div>
+        </div>
+
+        <div class="kpair-section">
+          <div class="kpair-collapse-header">
+            <h3 style="margin:0">k<sub>pair</sub> values (Alternative Policy)</h3>
+            <button class="btn-secondary"
+                    @click="settings.kPairEnabled = !settings.kPairEnabled">
+              {{ settings.kPairEnabled ? '🔒 Disable' : '🔓 Enable' }}
+            </button>
+          </div>
+          <p class="description" style="margin-top:0.35rem;margin-bottom:0.75rem">
+            For each valid exchange cycle, you can set a per-pair threshold.
+            The cycle will <strong>not</strong> be performed when the pool count of that pair type
+            is at most the threshold value (i.e., is not <em>more than</em> the threshold).
+            Set a threshold to 0 to impose no restriction on that pair within that cycle.
+            The greedy policy ignores all thresholds.
+            When disabled, all thresholds are treated as zero in the simulation (stored values are kept).
+          </p>
+          <template v-if="settings.kPairEnabled">
+          <div v-if="validMatches.length === 0" style="color:#94a3b8;font-size:0.9rem;padding:0.5rem 0;">
+            No valid exchange cycles; configure the utility matrix first.
+          </div>
+          <div v-else>
+            <!-- Bulk k_pair controls -->
+            <div class="kpair-global">
+              <label style="font-weight:600;color:#475569">Pair type:</label>
+              <select v-model="bulkKPairType">
+                <option value="">(select)</option>
+                <option v-for="pk in nonSamePairs" :key="pk.key" :value="pk.key">{{ pk.key.replace('_', '/') }}</option>
+              </select>
+              <span style="color:#475569">Set all k<sub>pair</sub> for this type to:</span>
+              <input type="number" class="kpair-input" v-model.number="bulkKPairValue" min="0" step="1">
+              <button class="btn-secondary" @click="applyBulkKPair" :disabled="!bulkKPairType">Apply</button>
+              <span class="kpair-global-sep"></span>
+              <button class="btn-secondary" @click="resetAllKPair">Reset all to 0</button>
+            </div>
+            <!-- k_pair table -->
+            <div class="matrix-wrapper">
+            <table class="kpair-table">
+              <thead>
+                <tr>
+                  <th>Type</th>
+                  <th style="text-align:left">Exchange Cycle</th>
+                  <th style="text-align:left">Threshold per pair (skip cycle if count ≤ threshold)</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="m in validMatches" :key="m.label">
+                  <td><span :class="['badge', cycleBadgeClass(m.cycleType)]">{{ m.cycleType }}</span></td>
+                  <td>
+                    <div class="pairs-list">
+                      <template v-for="(pair, pi) in m.pairs" :key="pair">
+                        <span class="arrow" v-if="pi > 0">→</span>
+                        <span class="pair-tag">{{ pair.replace('_', ' / ') }}</span>
+                      </template>
+                    </div>
+                  </td>
+                  <td>
+                    <div style="display:flex;flex-wrap:wrap;gap:0.4rem 1rem;align-items:center">
+                      <span v-for="pairKey in m.pairs" :key="pairKey" style="display:flex;align-items:center;gap:3px">
+                        <span style="font-family:monospace;font-size:0.79rem;color:#475569">{{ pairKey.replace('_','/') }}&nbsp;≤</span>
+                        <input type="number" class="kpair-input"
+                               :value="settings.kPairCycles[m.label] && settings.kPairCycles[m.label][pairKey] != null ? settings.kPairCycles[m.label][pairKey] : 0"
+                               @input="setKPairCycle(m.label, pairKey, $event.target.value)"
+                               min="0" step="1">
+                      </span>
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+          </template>
+        </div>
+
+        <!-- Self-matching configuration -->
+        <div class="self-match-section">
+          <h3>Self-Matching safety stock k<sub>self</sub> (Alternative Policy)</h3>
+          <p class="description">
+            For pairs where self-matching is enabled (configured on the Utility page),
+            the Alternative policy keeps <em>k</em><sub>self</sub> units in reserve
+            before self-matching, i.e., it only self-matches when the pair count exceeds k<sub>self</sub>.
+            The Greedy policy always self-matches with no reserve.
+            Enable or disable self-matching for each pair on the <strong>Utility</strong> page.
+          </p>
+          <div v-if="kSelfPairs.length === 0" style="color:#94a3b8;font-size:0.9rem;padding:0.5rem 0;">
+            No self-matching enabled; enable self-match for pairs on the Utility page.
+          </div>
+          <template v-else>
+            <div class="kpair-global">
+              <span>Set all k<sub>self</sub> to:</span>
+              <input type="number" class="param-input" v-model.number="globalKSelf" min="0" step="1">
+              <button class="btn-secondary" @click="setAllKSelf(globalKSelf)">Apply to all</button>
+            </div>
+            <div class="matrix-wrapper">
+              <table class="kpair-table">
+                <thead>
+                  <tr>
+                    <th>Patient</th>
+                    <th>Donor</th>
+                    <th>Utility</th>
+                    <th>k<sub>self</sub></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="pk in kSelfPairs" :key="pk.key">
+                    <td>{{ pk.patient }}</td>
+                    <td>{{ pk.donor }}</td>
+                    <td style="text-align:center">{{ getUtil(pk.patient, pk.donor).toFixed(2) }}</td>
+                    <td>
+                      <input type="number" class="kpair-input"
+                             :value="settings.kSelf[pk.key] ?? 1"
+                             @input="settings.kSelf[pk.key] = parseInt($event.target.value) || 0"
+                             min="0" step="1">
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </template>
+        </div>
+      </template>
+
+      <!-- ════════════════════════════════════════════
+           STEP 6 — Simulation
+           ════════════════════════════════════════════ -->
+      <template v-if="currentStep === 6">
+        <h2>Run Simulation</h2>
+        <p class="description">
+          Start the simulation to compare the <strong>Greedy</strong> policy (always match when possible,
+          self-matches with no safety stock) against the <strong>Alternative</strong> policy (withholds
+          cycle matches when any involved pair type has fewer than k<sub>pair</sub> units in inventory,
+          and withholds self-matches when the pair count is at or below k<sub>self</sub>).
+        </p>
+
+        <!-- Matching mode selector -->
+        <div class="sim-controls-row">
+          <strong style="color:#475569;font-size:0.85rem">Matching algorithm:</strong>
+          <button :class="['btn-mode', settings.matchingMode === 'greedy' ? 'active' : '']"
+                  @click="settings.matchingMode = 'greedy'">
+            🏃 Sequential (fast)
+          </button>
+          <button :class="['btn-mode', settings.matchingMode === 'ilp' ? 'active' : '']"
+                  @click="settings.matchingMode = 'ilp'">
+            🔬 Maximise Transplants (ILP, slower)
+          </button>
+        </div>
+
+        <!-- Seed control -->
+        <div class="sim-controls-row">
+          <button class="btn-secondary" @click="showSeedInput = !showSeedInput">
+            🎲 {{ showSeedInput ? 'Hide Seed' : 'Set Seed' }}
+          </button>
+          <template v-if="showSeedInput">
+            <input type="number" class="seed-input"
+                   :value="settings.rngSeed === null ? '' : settings.rngSeed"
+                   @input="settings.rngSeed = $event.target.value === '' ? null : parseInt($event.target.value)"
+                   placeholder="Enter integer seed">
+            <button class="btn-secondary" @click="settings.rngSeed = null">Clear (random)</button>
+            <span v-if="settings.rngSeed !== null" class="seed-set-badge">✓ Seed {{ settings.rngSeed }} active</span>
+            <span v-else style="font-size:0.85rem;color:#94a3b8">No seed — runs are random</span>
+          </template>
+        </div>
+
+        <div class="sim-controls">
+          <button class="btn-success" @click="startSim" :disabled="isRunning">▶ Start</button>
+          <button class="btn-danger" @click="stopSim" :disabled="!isRunning" style="margin-left:0.25rem">■ Stop</button>
+          <button class="btn-secondary" @click="resetSim" :disabled="isRunning" style="margin-left:0.25rem">↺ Reset</button>
+          <span class="sim-status" :class="{ running: isRunning }">
+            <template v-if="isRunning">
+              Running: repetition {{ currentRep + 1 }} / {{ settings.numRepetitions }} …
+            </template>
+            <template v-else-if="results.length && results[results.length-1].status === 'done'">
+              Completed {{ results.filter(r=>r.status==='done').length }} / {{ settings.numRepetitions }} repetitions.
+            </template>
+          </span>
+        </div>
+
+        <!-- Column toggle panel -->
+        <div class="col-toggle-panel">
+          <strong style="color:#475569;font-size:0.85rem;align-self:center">Show:</strong>
+          <label><input type="checkbox" v-model="showPct"> % Matched</label>
+          <label><input type="checkbox" v-model="showNum"> # Matched</label>
+          <label><input type="checkbox" v-model="showPctDep"> % Departed</label>
+          <label><input type="checkbox" v-model="showNumDep"> # Departed</label>
+          <label><input type="checkbox" v-model="showTotal"> # Total Pairs</label>
+          <label><input type="checkbox" v-model="showUtil"> Avg Utility</label>
+          <label><input type="checkbox" v-model="showRemaining"> Avg Remaining</label>
+          <span class="col-toggle-sep"></span>
+          <label><input type="checkbox" v-model="showPerPair"> Per patient-donor pair type</label>
+        </div>
+
+        <!-- Type / pair filter -->
+        <div class="col-toggle-panel" style="margin-top:-0.5rem">
+          <strong style="color:#475569;font-size:0.85rem;align-self:center">Filter types:</strong>
+          <template v-if="!showPerPair">
+            <label v-for="t in settings.types" :key="t">
+              <input type="checkbox"
+                     :checked="!hiddenGroups.includes(t)"
+                     @change="toggleGroupVisibility(t)">
+              {{ t }}
+            </label>
+          </template>
+          <template v-else>
+            <label v-for="pk in nonSamePairs" :key="pk.key">
+              <input type="checkbox"
+                     :checked="!hiddenGroups.includes(pk.key)"
+                     @change="toggleGroupVisibility(pk.key)">
+              {{ pk.key.replace('_',' / ') }}
+            </label>
+          </template>
+        </div>
+
+        <!-- Results column explanation -->
+        <div v-if="tableColumns.length" class="info-box" style="margin-bottom:1rem;font-size:0.83rem;line-height:1.6">
+          <strong>Column explanations</strong> (per patient type or pair type, averaged over completed repetitions):
+          <ul style="margin:0.4rem 0 0 1.2rem;padding:0">
+            <li v-if="showPct"><strong>%M (% Matched):</strong> share of pairs that were matched, computed as total matched / (total matched + total departed) over the entire repetition, then averaged over repetitions.</li>
+            <li v-if="showNum"><strong>#M (# Matched):</strong> total number of pairs matched (via cycles or self-cycles) summed over all simulation rounds in a repetition.</li>
+            <li v-if="showPctDep"><strong>%D (% Departed):</strong> share of pairs that departed unmatched, computed as total departed / (total matched + total departed) over the entire repetition, then averaged over repetitions.</li>
+            <li v-if="showNumDep"><strong>#D (# Departed):</strong> total number of pairs that departed unmatched summed over all simulation rounds in a repetition.</li>
+            <li v-if="showTotal"><strong>#T (# Total Pairs):</strong> total number of pairs that arrived in the system during the simulation period, summed over all simulation rounds. Because arrivals are drawn identically for both policies, this number is the same for Greedy and Alternative.</li>
+            <li v-if="showUtil"><strong>Ū (Avg Utility):</strong> average utility per matched pair, computed as total utility earned divided by total pairs matched.</li>
+            <li v-if="showRemaining"><strong>Rem (Avg Remaining):</strong> average number of unmatched pairs per round that are <em>vulnerable to dropout</em>, i.e., pairs still in the pool after matching but before the departure draw. These pairs may depart or survive into the next round. Averaged over simulation rounds and repetitions.</li>
+          </ul>
+        </div>
+
+        <div v-if="results.length && tableColumns.length" class="results-wrapper">
+          <table class="results-table">
+            <thead>
+              <tr>
+                <th rowspan="2" style="min-width:45px">Rep</th>
+                <th rowspan="2" style="min-width:100px">Status</th>
+                <th class="policy-greedy" :colspan="tableColumns.length">Greedy Policy</th>
+                <th class="policy-alt"     :colspan="tableColumns.length">Alternative Policy</th>
+              </tr>
+              <tr>
+                <th v-for="col in tableColumns" :key="'gh'+col.id" class="policy-greedy">{{ col.header }}</th>
+                <th v-for="col in tableColumns" :key="'ah'+col.id" class="policy-alt">{{ col.header }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-if="avgRow" class="avg-row">
+                <td class="rep-num">Avg</td>
+                <td>{{ results.filter(r=>r.status==='done').length }} / {{ settings.numRepetitions }} done</td>
+                <td v-for="col in tableColumns" :key="'ga'+col.id" class="greedy-cell">{{ avgRow.greedy[col.groupKey]?.[col.stat] ?? '—' }}</td>
+                <td v-for="col in tableColumns" :key="'aa'+col.id" class="alt-cell">{{ avgRow.alt[col.groupKey]?.[col.stat] ?? '—' }}</td>
+              </tr>
+              <tr v-for="row in results" :key="row.rep">
+                <td class="rep-num">{{ row.rep + 1 }}</td>
+                <td :class="'status-' + row.status">
+                  <template v-if="row.status === 'running'">
+                    <span class="progress-bar">
+                      <span class="progress-fill" :style="{ width: row.progress + '%' }"></span>
+                    </span>{{ Math.round(row.progress) }}%
+                  </template>
+                  <template v-else-if="row.status === 'done'">✓ Done</template>
+                  <template v-else><span class="dash">—</span></template>
+                </td>
+                <td v-for="col in tableColumns" :key="'g'+col.id" class="greedy-cell">{{ cellValue(row.greedy, col) }}</td>
+                <td v-for="col in tableColumns" :key="'a'+col.id" class="alt-cell">{{ cellValue(row.alt, col) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- Difference table (Alt minus Greedy), averaged over completed repetitions -->
+        <div v-if="diffRow && diffTableColumns.length" style="margin-top:2rem;padding-top:1.5rem;border-top:1px solid #e2e8f0">
+          <h3 style="font-size:1rem;font-weight:700;color:#6d28d9;margin-bottom:0.5rem">Alternative minus Greedy (avg over repetitions)</h3>
+
+          <!-- Show panel for diff table -->
+          <div class="col-toggle-panel">
+            <strong style="color:#475569;font-size:0.85rem;align-self:center">Show:</strong>
+            <label><input type="checkbox" v-model="diffShowPct"> % Matched</label>
+            <label><input type="checkbox" v-model="diffShowNum"> # Matched</label>
+            <label><input type="checkbox" v-model="diffShowPctDep"> % Departed</label>
+            <label><input type="checkbox" v-model="diffShowNumDep"> # Departed</label>
+            <label><input type="checkbox" v-model="diffShowTotal"> # Total Pairs</label>
+            <label><input type="checkbox" v-model="diffShowUtil"> Avg Utility</label>
+            <label><input type="checkbox" v-model="diffShowRemaining"> Avg Remaining</label>
+            <span class="col-toggle-sep"></span>
+            <label><input type="checkbox" v-model="diffShowPerPair"> Per patient-donor pair type</label>
+            <span class="col-toggle-sep"></span>
+            <label><input type="checkbox" v-model="diffShowStd"> Show std dev</label>
+          </div>
+
+          <!-- Filter types panel for diff table -->
+          <div class="col-toggle-panel" style="margin-top:-0.5rem">
+            <strong style="color:#475569;font-size:0.85rem;align-self:center">Filter types:</strong>
+            <template v-if="!diffShowPerPair">
+              <label v-for="t in settings.types" :key="t">
+                <input type="checkbox"
+                       :checked="!diffHiddenGroups.includes(t)"
+                       @change="toggleDiffGroupVisibility(t)">
+                {{ t }}
+              </label>
+            </template>
+            <template v-else>
+              <label v-for="pk in nonSamePairs" :key="pk.key">
+                <input type="checkbox"
+                       :checked="!diffHiddenGroups.includes(pk.key)"
+                       @change="toggleDiffGroupVisibility(pk.key)">
+                {{ pk.key.replace('_',' / ') }}
+              </label>
+            </template>
+          </div>
+
+          <div class="results-wrapper">
+            <table class="diff-table">
+              <thead>
+                <tr>
+                  <th style="min-width:80px">Row</th>
+                  <th v-for="col in diffTableColumns" :key="'dh'+col.id" class="diff-header">{{ col.header }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr class="diff-avg-row">
+                  <td style="font-weight:600;color:#475569;text-align:left;padding-left:0.6rem">Avg diff</td>
+                  <td v-for="col in diffTableColumns" :key="'da'+col.id" class="diff-cell">{{ diffRow.avg[col.groupKey]?.[col.stat] ?? '—' }}</td>
+                </tr>
+                <tr v-if="diffShowStd" class="diff-std-row">
+                  <td style="text-align:left;padding-left:0.6rem">Std dev</td>
+                  <td v-for="col in diffTableColumns" :key="'ds'+col.id" class="diff-cell">{{ diffRow.std[col.groupKey]?.[col.stat] ?? '—' }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div v-if="results.filter(r=>r.status==='done').length && tableColumns.length" style="margin-top:0.75rem">
+          <button class="btn-secondary" @click="downloadResultsExcel">⬇ Download Excel</button>
+        </div>
+
+        <p v-if="results.length && !tableColumns.length" class="info-box">
+          Select at least one column to show (% Matched, # Matched, % Departed, # Departed, Avg Utility, or Avg Remaining).
+        </p>
+
+        <p v-if="!results.length" style="color:#94a3b8; font-size:0.9rem; margin-top:1rem;">
+          No results yet. Press <strong>▶ Start</strong> to begin.
+        </p>
+
+        <!-- Match Usage Summary (appears once at least one rep is done) -->
+        <div v-if="matchUsageSummary.length || selfMatchSummary.length" class="usage-section">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:0.5rem;">
+            <h3>Match Usage Summary</h3>
+            <label class="toggle-label">
+              <input type="checkbox" v-model="showUnusedCycles">
+              Show unused cycles
+            </label>
+          </div>
+          <p class="desc">
+            Aggregated across {{ results.filter(r=>r.status==='done').length }} completed repetition(s).
+            Shows how often each exchange cycle or self-match was used and its share of all matches per policy.
+            Self-match % is relative to total self-matches; cycle % is relative to total cycle matches.
+          </p>
+          <div class="results-wrapper">
+            <table class="usage-table">
+              <thead>
+                <tr>
+                  <th style="text-align:left">Type</th>
+                  <th style="text-align:left">Exchange Cycle / Self-Match</th>
+                  <th>Util</th>
+                  <th class="policy-greedy">Greedy uses</th>
+                  <th class="policy-greedy">Greedy %</th>
+                  <th class="policy-alt">Alt uses</th>
+                  <th class="policy-alt">Alt %</th>
+                </tr>
+              </thead>
+              <tbody>
+                <template v-for="row in matchUsageSummary" :key="row.label">
+                <tr v-if="showUnusedCycles || row.gCount > 0 || row.aCount > 0">
+                  <td><span :class="['badge', cycleBadgeClass(row.cycleType)]">{{ row.cycleType }}</span></td>
+                  <td>
+                    <div class="pairs-list">
+                      <template v-for="(pair, pi) in row.pairs" :key="pair">
+                        <span class="arrow" v-if="pi > 0">→</span>
+                        <span class="pair-tag">{{ pair.replace('_', ' / ') }}</span>
+                      </template>
+                    </div>
+                  </td>
+                  <td style="text-align:center">{{ row.avgUtil.toFixed(3) }}</td>
+                  <td class="greedy-cell">
+                    <div class="usage-bar-wrap">
+                      <div class="usage-bar greedy" :style="{width: Math.max(2, row.gPctNum * 1.2) + 'px'}"></div>
+                      <span class="usage-pct">{{ row.gCount.toLocaleString('en-US') }}</span>
+                    </div>
+                  </td>
+                  <td class="greedy-cell"><span class="usage-pct">{{ row.gPct }}</span></td>
+                  <td class="alt-cell">
+                    <div class="usage-bar-wrap">
+                      <div class="usage-bar alt" :style="{width: Math.max(2, row.aPctNum * 1.2) + 'px'}"></div>
+                      <span class="usage-pct">{{ row.aCount.toLocaleString('en-US') }}</span>
+                    </div>
+                  </td>
+                  <td class="alt-cell"><span class="usage-pct">{{ row.aPct }}</span></td>
+                </tr>
+                </template>
+                <template v-if="selfMatchSummary.length">
+                  <tr><td colspan="7" style="padding:0.4rem 0.5rem;background:#f8fafc;font-size:0.8rem;color:#64748b;font-weight:600;border-top:2px solid #e2e8f0;">Self-Matches (direct transplant)</td></tr>
+                  <tr v-for="row in selfMatchSummary" :key="row.key">
+                    <td><span class="badge badge-self">self</span></td>
+                    <td><span class="pair-tag">{{ row.patient }} / {{ row.donor }}</span></td>
+                    <td style="text-align:center">{{ row.util.toFixed(3) }}</td>
+                    <td class="greedy-cell">
+                      <div class="usage-bar-wrap">
+                        <div class="usage-bar greedy" :style="{width: Math.max(2, row.gPctNum * 1.2) + 'px'}"></div>
+                        <span class="usage-pct">{{ row.gCount.toLocaleString('en-US') }}</span>
+                      </div>
+                    </td>
+                    <td class="greedy-cell"><span class="usage-pct">{{ row.gPct }}</span></td>
+                    <td class="alt-cell">
+                      <div class="usage-bar-wrap">
+                        <div class="usage-bar alt" :style="{width: Math.max(2, row.aPctNum * 1.2) + 'px'}"></div>
+                        <span class="usage-pct">{{ row.aCount.toLocaleString('en-US') }}</span>
+                      </div>
+                    </td>
+                    <td class="alt-cell"><span class="usage-pct">{{ row.aPct }}</span></td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Sensitivity analysis shortcut -->
+        <div style="margin-top:1.5rem;padding-top:1rem;border-top:1px solid #e2e8f0">
+          <button class="btn-secondary" @click="goToSensitivity">
+            📊 Sensitivity Analysis →
+          </button>
+          <span style="font-size:0.85rem;color:#64748b;margin-left:0.75rem">
+            Sweep k<sub>self</sub> from 0 to a maximum and plot % matched or % departures.
+          </span>
+        </div>
+      </template>
+
+      <!-- ════════════════════════════════════════════
+           STEP 7 — Sensitivity Analysis
+           ════════════════════════════════════════════ -->
+      <template v-if="currentStep === 7">
+        <h2>📊 Sensitivity Analysis — k<sub>self</sub> Sweep</h2>
+        <p class="description">
+          Sweep the k<sub>self</sub> safety-stock threshold from 0 to a maximum value and observe the resulting
+          average metric for both the Greedy and Alternative policies.
+          You can sweep a single self-matchable pair type (keeping all other k<sub>self</sub> values from the Parameters page)
+          or set all thresholds to the same value simultaneously.
+          Uses common random numbers (CRN): the same arrivals and departures are used for every sweep value,
+          so differences between points are due solely to the parameter change.
+        </p>
+
+        <!-- Sweep settings -->
+        <div class="sens-controls">
+          <div>
+            <label>Sweep mode</label>
+            <select v-model="sens.sweepMode" style="width:auto">
+              <option value="single">Single pair type</option>
+              <option value="all">All self-match pairs (same value)</option>
+            </select>
+          </div>
+          <div v-if="sens.sweepMode === 'single'">
+            <label>Self-match pair to sweep</label>
+            <template v-if="kSelfPairs.length">
+              <select v-model="sens.sweepSelfKey" style="width:auto">
+                <option value="">(select)</option>
+                <option v-for="pk in kSelfPairs" :key="pk.key" :value="pk.key">{{ pk.key.replace('_', '/') }}</option>
+              </select>
+            </template>
+            <span v-else style="font-size:0.85rem;color:#94a3b8">
+              No self-matching enabled; enable pairs on the <button class="btn-link" @click="currentStep = 3">Utility</button> page.
+            </span>
+          </div>
+          <div>
+            <label>Max k<sub>self</sub></label>
+            <input type="number" v-model.number="sens.maxVal" min="1" step="1">
+          </div>
+          <div>
+            <label>Step size</label>
+            <input type="number" v-model.number="sens.step" min="1" step="1">
+          </div>
+          <div>
+            <label>Repetitions</label>
+            <input type="number" :value="sens.numReps !== null ? sens.numReps : settings.numRepetitions"
+                   @input="sens.numReps = $event.target.value === '' ? null : parseInt($event.target.value)"
+                   min="1" step="1" placeholder="auto">
+          </div>
+        </div>
+
+        <!-- Matching algorithm + seed (like Simulate step) -->
+        <div class="sim-controls-row" style="margin-top:0.75rem">
+          <strong style="color:#475569;font-size:0.85rem">Matching algorithm:</strong>
+          <button :class="['btn-mode', sens.matchingMode === 'greedy' ? 'active' : '']"
+                  @click="sens.matchingMode = 'greedy'">
+            🏃 Sequential (fast)
+          </button>
+          <button :class="['btn-mode', sens.matchingMode === 'ilp' ? 'active' : '']"
+                  @click="sens.matchingMode = 'ilp'">
+            🔬 Maximise Transplants (ILP, slower)
+          </button>
+        </div>
+        <div class="sim-controls-row">
+          <button class="btn-secondary" @click="sens.showSeedInput = !sens.showSeedInput">
+            🎲 {{ sens.showSeedInput ? 'Hide Seed' : 'Set Seed' }}
+          </button>
+          <template v-if="sens.showSeedInput">
+            <input type="number" class="seed-input"
+                   :value="sens.seed === null ? '' : sens.seed"
+                   @input="sens.seed = $event.target.value === '' ? null : parseInt($event.target.value)"
+                   placeholder="Enter integer seed">
+            <button class="btn-secondary" @click="sens.seed = null">Clear (random)</button>
+            <span v-if="sens.seed !== null" class="seed-set-badge">✓ Seed {{ sens.seed }} active</span>
+            <span v-else style="font-size:0.85rem;color:#94a3b8">No seed — uses a random seed</span>
+          </template>
+        </div>
+
+        <!-- Y-axis options -->
+        <div class="sens-controls" style="margin-top:0.75rem">
+          <div>
+            <label>Y-axis metric</label>
+            <select v-model="sens.yMetric" style="width:auto">
+              <option value="pct">% Matched</option>
+              <option value="dep">% Departures</option>
+            </select>
+          </div>
+          <div>
+            <label>Y-axis group</label>
+            <select v-model="sens.yGroup" style="width:auto">
+              <option value="_overall">Overall (all combined)</option>
+              <option v-for="t in settings.types" :key="t" :value="t">{{ t }} (blood type)</option>
+              <option v-for="pk in nonSamePairs" :key="pk.key" :value="pk.key">{{ pk.key.replace('_', '/') }} (pair type)</option>
+            </select>
+          </div>
+          <div style="display:flex;gap:0.5rem;align-self:flex-end">
+            <button class="btn-success" @click="startSensitivity"
+                    :disabled="sens.running || (sens.sweepMode==='single' && (!sens.sweepSelfKey || !kSelfPairs.length))">▶ Run Sweep</button>
+            <button class="btn-danger" @click="stopSensitivity" :disabled="!sens.running">■ Stop</button>
+            <button class="btn-secondary" @click="resetSensitivity" :disabled="sens.running">↺ Reset</button>
+          </div>
+        </div>
+
+        <!-- Progress bar -->
+        <div v-if="sens.running || sens.results.length" class="sens-progress">
+          <div class="sens-progress-bar" :style="{width: sens.progress + '%'}"></div>
+        </div>
+
+        <!-- Chart -->
+        <div v-if="sens.results.length" class="sens-chart-wrap">
+          <div class="sens-legend">
+            <span><span class="sens-legend-dot" style="background:#3b82f6"></span>Greedy</span>
+            <span><span class="sens-legend-dot" style="background:#22c55e"></span>Alternative</span>
+          </div>
+          <svg :width="sensChartWidth" height="320" style="overflow:visible">
+            <!-- Y-axis -->
+            <line :x1="sensChartPad" :y1="sensChartPad" :x2="sensChartPad" :y2="sensChartPad + sensChartH"
+                  stroke="#cbd5e1" stroke-width="1"/>
+            <!-- X-axis -->
+            <line :x1="sensChartPad" :y1="sensChartPad + sensChartH" :x2="sensChartPad + sensChartW" :y2="sensChartPad + sensChartH"
+                  stroke="#cbd5e1" stroke-width="1"/>
+            <!-- Y-axis gridlines and labels -->
+            <template v-for="yv in sensYGridlines" :key="yv">
+              <line :x1="sensChartPad" :y1="sensChartPadYpx(yv)"
+                    :x2="sensChartPad + sensChartW" :y2="sensChartPadYpx(yv)"
+                    stroke="#f1f5f9" stroke-width="1"/>
+              <text :x="sensChartPad - 6" :y="sensChartPadYpx(yv) + 4"
+                    text-anchor="end" font-size="11" fill="#64748b">{{ yv }}%</text>
+            </template>
+            <!-- X-axis labels -->
+            <template v-for="pt in sensXLabels" :key="pt.x">
+              <text :x="sensChartPad + pt.px" :y="sensChartPad + sensChartH + 16"
+                    text-anchor="middle" font-size="11" fill="#64748b">{{ pt.x }}</text>
+            </template>
+            <!-- Axis titles -->
+            <text :x="sensChartPad + sensChartW / 2" :y="sensChartPad + sensChartH + 34"
+                  text-anchor="middle" font-size="12" fill="#475569">k<tspan baseline-shift="sub" font-size="9">self</tspan></text>
+            <text :x="10" :y="sensChartPad + sensChartH / 2"
+                  text-anchor="middle" font-size="12" fill="#475569"
+                  :transform="'rotate(-90,' + 10 + ',' + (sensChartPad + sensChartH/2) + ')'"
+            >{{ sens.yMetric === 'dep' ? '% Departures' : '% Matched' }}</text>
+            <!-- Greedy line -->
+            <polyline v-if="sensGreedyPoints.length > 1"
+                      :points="sensGreedyPoints.map(p=>p.join(',')).join(' ')"
+                      fill="none" stroke="#3b82f6" stroke-width="2"/>
+            <circle v-for="(p, i) in sensGreedyPoints" :key="'g'+i"
+                    :cx="p[0]" :cy="p[1]" r="4" fill="#3b82f6"/>
+            <!-- Alt line -->
+            <polyline v-if="sensAltPoints.length > 1"
+                      :points="sensAltPoints.map(p=>p.join(',')).join(' ')"
+                      fill="none" stroke="#22c55e" stroke-width="2"/>
+            <circle v-for="(p, i) in sensAltPoints" :key="'a'+i"
+                    :cx="p[0]" :cy="p[1]" r="4" fill="#22c55e"/>
+            <!-- Slider vertical line (interactive) -->
+            <line v-if="sens.results.length > 1"
+                  :x1="sensSliderXpx" :y1="sensChartPad"
+                  :x2="sensSliderXpx" :y2="sensChartPad + sensChartH"
+                  stroke="#94a3b8" stroke-width="1" stroke-dasharray="4,3"/>
+          </svg>
+        </div>
+
+        <!-- Interactive slider (only when sweep has ≥2 points) -->
+        <div v-if="sens.results.length >= 2" class="sens-slider-row">
+          <label style="font-size:0.85rem;color:#475569;white-space:nowrap">
+            Inspect k<sub>self</sub> =
+            <strong>{{ sens.results[sens.sliderIdx]?.sweepValue ?? '—' }}</strong>
+          </label>
+          <input type="range" v-model.number="sens.sliderIdx"
+                 min="0" :max="sens.results.length - 1" step="1">
+          <div class="sens-result-badge" v-if="sens.results[sens.sliderIdx]">
+            <span style="color:#3b82f6">Greedy: {{ sensSliderGreedy != null ? sensSliderGreedy.toFixed(2) + '%' : '—' }}</span>
+            <span style="color:#22c55e">Alt: {{ sensSliderAlt != null ? sensSliderAlt.toFixed(2) + '%' : '—' }}</span>
+            <span style="color:#94a3b8">Δ(Alt−Greedy): {{ (sensSliderGreedy != null && sensSliderAlt != null) ? (sensSliderAlt - sensSliderGreedy).toFixed(2) + '%' : '—' }}</span>
+          </div>
+        </div>
+
+        <div v-if="!sens.running && !sens.results.length" style="color:#94a3b8;font-style:italic;padding:1rem 0">
+          Configure sweep settings above and click ▶ Run Sweep.
+        </div>
+      </template>
+
+      <!-- ── Step navigation buttons ── -->
+      <div class="step-nav-buttons">
+        <button class="btn-secondary" @click="prevStep" :disabled="currentStep === 1">← Back</button>
+        <button v-if="currentStep < 6" class="btn-primary" @click="nextStep">Next →</button>
+        <button v-else-if="currentStep === 6" class="btn-primary" @click="startSim" :disabled="isRunning">▶ Run</button>
+        <button v-else class="btn-secondary" @click="currentStep = 6">← Back to Simulate</button>
+      </div>
+
+    </div><!-- end step-card -->
+  </main>
+
+  <!-- ── Share Modal ── -->
+  <div v-if="showShareModal" class="modal-overlay" @click.self="showShareModal = false">
+    <div class="modal-card">
+      <h3>🔗 Share Settings</h3>
+      <p>The URL below encodes all current settings in the hash. Anyone opening it will see the same configuration.</p>
+      <div class="url-row">
+        <input class="url-input" type="text" :value="shareUrl" readonly ref="shareUrlInput">
+        <button class="btn-primary" @click="copyUrl">Copy</button>
+      </div>
+      <div class="modal-footer">
+        <span class="copy-success" v-if="copied">✓ Copied to clipboard!</span>
+        <span v-else></span>
+        <button class="btn-secondary" @click="showShareModal = false">Close</button>
+      </div>
+    </div>
+  </div>
+
+</div><!-- end #app -->
+
+<script>
+// ─────────────────────────────────────────────
+// Worker source — loaded as a Blob URL so the
+// app works when opened directly via file://
+// ─────────────────────────────────────────────
+const WORKER_SRC = `
+"use strict";function mulberry32(seed){return function(){seed=seed+1831565813|0;let t=Math.imul(seed^seed>>>15,1|seed);return t=t+Math.imul(t^t>>>7,61|t)^t,((t^t>>>14)>>>0)/4294967296}}function seedForKey(base,idx){let s=(base>>>0^2654435769*idx>>>0)>>>0;return s^=s>>>16,s=Math.imul(s,73244475)>>>0,s^=s>>>16,s}function poisson(lambda,rng){if(lambda<=0)return 0;if(lambda>30){let u;do{u=rng()}while(u<=0);const z=Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*rng());return Math.max(0,Math.round(lambda+Math.sqrt(lambda)*z))}const L=Math.exp(-lambda);let k=0,p=1;do{k++,p*=rng()}while(p>L);return k-1}function binomial(n,p,rng){if(n<=0||p<=0)return 0;if(p>=1)return n;if(n>100){const mu=n*p,sigma=Math.sqrt(n*p*(1-p));let u;do{u=rng()}while(u<=0);const z=Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*rng());return Math.max(0,Math.min(n,Math.round(mu+sigma*z)))}let count=0;for(let i=0;i<n;i++)rng()<p&&count++;return count}function permsOf(arr){if(arr.length<=1)return[arr.slice()];const out=[];for(let i=0;i<arr.length;i++){const rest=arr.slice(0,i).concat(arr.slice(i+1));for(const p of permsOf(rest))out.push([arr[i],...p])}return out}function canFormCycle(pairs,U,selfMatchEnabled){const n=pairs.length;if(0===n)return!1;function util(p,d){return U[p]&&null!=U[p][d]?U[p][d]:0}if(1===n){const[p,d]=pairs[0].split("_");return util(p,d)>0&&!(!selfMatchEnabled||!selfMatchEnabled[pairs[0]])}const rest=pairs.slice(1);for(const perm of permsOf(rest)){const seq=[pairs[0],...perm];let ok=!0;for(let i=0;i<n;i++){const[,di]=seq[i].split("_"),[pj]=seq[(i+1)%n].split("_");if(util(pj,di)<=0){ok=!1;break}}if(ok)return!0}return!1}function canBeFullyCovered(pairs,U,sme){if(0===pairs.length)return!0;const n=pairs.length;for(let mask=1;mask<=(1<<n)-1;mask++){const subset=[],remaining=[];for(let i=0;i<n;i++)(mask>>i&1?subset:remaining).push(pairs[i]);if(canFormCycle(subset,U,sme)&&canBeFullyCovered(remaining,U,sme))return!0}return!1}function isDominated(cycle,U,selfMatchEnabled){const pairs=cycle.pairs,n=pairs.length;for(let mask=1;mask<(1<<n)-1;mask++){const subset=[],remaining=[];for(let i=0;i<n;i++)(mask>>i&1?subset:remaining).push(pairs[i]);if(canFormCycle(subset,U,selfMatchEnabled)&&canBeFullyCovered(remaining,U,selfMatchEnabled))return!0}return!1}function generateMatches(types,utilityMatrix,maxK,selfMatchEnabled){maxK=Math.min(maxK||3,4);const U=utilityMatrix,sme=selfMatchEnabled||{},matches=[];function util(p,d){return U[p]&&null!=U[p][d]?U[p][d]:0}const pairKeys=[];for(const p of types)for(const d of types)p!==d&&pairKeys.push(p+"_"+d);const nk=pairKeys.length;function makeCycle(seq){const n=seq.length,patUtil={},pus=[];let total=0;for(let x=0;x<n;x++){const[,dx]=seq[x].split("_"),[py]=seq[(x+1)%n].split("_"),u=util(py,dx);if(u<=0)return null;patUtil[seq[(x+1)%n]]=u,pus.push(u),total+=u}return{pairs:seq.slice(),patUtil,avgUtil:total/n}}for(let i=0;i<nk;i++)for(let j=i+1;j<nk;j++){const k1=pairKeys[i],k2=pairKeys[j],[p1,d1]=k1.split("_"),[p2,d2]=k2.split("_"),u1=util(p1,d2),u2=util(p2,d1);u1>0&&u2>0&&matches.push({pairs:[k1,k2],patUtil:{[k1]:u1,[k2]:u2},avgUtil:(u1+u2)/2})}if(maxK>=3)for(let i=0;i<nk;i++)for(let j=i+1;j<nk;j++)for(let k=j+1;k<nk;k++){const ki=pairKeys[i],kj=pairKeys[j],kk=pairKeys[k],[pi,di]=ki.split("_"),[pj,dj]=kj.split("_"),[pk,dk]=kk.split("_"),a1=util(pj,di),b1=util(pk,dj),c1=util(pi,dk);a1>0&&b1>0&&c1>0&&matches.push({pairs:[ki,kj,kk],patUtil:{[ki]:c1,[kj]:a1,[kk]:b1},avgUtil:(c1+a1+b1)/3});const a2=util(pk,di),b2=util(pj,dk),c2=util(pi,dj);a2>0&&b2>0&&c2>0&&matches.push({pairs:[ki,kk,kj],patUtil:{[ki]:c2,[kk]:a2,[kj]:b2},avgUtil:(c2+a2+b2)/3})}if(maxK>=4)for(let i=0;i<nk;i++)for(let j=i+1;j<nk;j++)for(let k=j+1;k<nk;k++)for(let l=k+1;l<nk;l++){const rest=[pairKeys[j],pairKeys[k],pairKeys[l]];for(const perm of permsOf(rest)){const c=makeCycle([pairKeys[i],...perm]);c&&matches.push(c)}}const nonDominated=matches.filter(m=>!isDominated(m,U,sme));return nonDominated.sort((a,b)=>b.avgUtil-a.avgUtil),nonDominated}function performMatching(state,matches,types,kPairCycles){const s=Object.assign({},state),matchedCounts={},matchedUtilities={},matchUseCounts={},matchedCountsPair={},matchedUtilitiesPair={};types.forEach(t=>{matchedCounts[t]=0,matchedUtilities[t]=0});for(const m of matches){const label=m.pairs.join("+"),cycleKP=kPairCycles&&kPairCycles[label]||null;for(;;){let ok=!0;for(const key of m.pairs){const threshold=cycleKP?(cycleKP[key]||0)+1:1;if((s[key]||0)<threshold){ok=!1;break}}if(!ok)break;for(const key of m.pairs){s[key]--;const pt=key.split("_")[0];matchedCounts[pt]++,matchedUtilities[pt]+=m.patUtil[key]||0,matchedCountsPair[key]=(matchedCountsPair[key]||0)+1,matchedUtilitiesPair[key]=(matchedUtilitiesPair[key]||0)+(m.patUtil[key]||0)}matchUseCounts[label]=(matchUseCounts[label]||0)+1}}return{newState:s,matchedCounts,matchedUtilities,matchUseCounts,matchedCountsPair,matchedUtilitiesPair}}function performMatchingILP(state,matches,types,kPairCycles){const n=matches.length;if(!n){const mc={},mu={};return types.forEach(t=>{mc[t]=0,mu[t]=0}),{newState:Object.assign({},state),matchedCounts:mc,matchedUtilities:mu,matchUseCounts:{},matchedCountsPair:{},matchedUtilitiesPair:{}}}function maxUseForCycle(m,rem){const label=m.pairs.join("+"),cycleKP=kPairCycles&&kPairCycles[label]||null;let mu=1/0;for(const key of m.pairs){const threshold=cycleKP&&cycleKP[key]||0;mu=Math.min(mu,Math.max(0,(rem[key]||0)-threshold))}return mu===1/0?0:Math.floor(mu)}const activePairKeys=new Set;for(const m of matches)for(const k of m.pairs)activePairKeys.add(k);const remGreedy=Object.assign({},state),greedyX=new Array(n).fill(0);let greedyScore=0;for(let i=0;i<n;i++){const use=maxUseForCycle(matches[i],remGreedy);greedyX[i]=use,greedyScore+=use*matches[i].pairs.length;for(const key of matches[i].pairs)remGreedy[key]=(remGreedy[key]||0)-use}let bestScore=greedyScore,bestX=[...greedyX];const x=new Array(n).fill(0),rem=Object.assign({},state);let nodes=0;!function solve(idx,curScore){if(++nodes>1e5)return;if(idx===n)return void(curScore>bestScore&&(bestScore=curScore,bestX=[...x]));let ub=curScore;for(const k of activePairKeys)ub+=rem[k]||0;if(ub<=bestScore)return;for(let use=maxUseForCycle(matches[idx],rem);use>=0;use--){if(nodes>1e5)return;x[idx]=use;for(const key of matches[idx].pairs)rem[key]=(rem[key]||0)-use;solve(idx+1,curScore+use*matches[idx].pairs.length);for(const key of matches[idx].pairs)rem[key]=(rem[key]||0)+use}}(0,0);const s=Object.assign({},state),matchedCounts={},matchedUtilities={},matchUseCounts={},matchedCountsPair={},matchedUtilitiesPair={};types.forEach(t=>{matchedCounts[t]=0,matchedUtilities[t]=0});for(let i=0;i<n;i++){const use=bestX[i];if(use<=0)continue;const m=matches[i],label=m.pairs.join("+");for(const key of m.pairs){s[key]=(s[key]||0)-use;const pt=key.split("_")[0];matchedCounts[pt]=(matchedCounts[pt]||0)+use,matchedUtilities[pt]=(matchedUtilities[pt]||0)+use*(m.patUtil[key]||0),matchedCountsPair[key]=(matchedCountsPair[key]||0)+use,matchedUtilitiesPair[key]=(matchedUtilitiesPair[key]||0)+use*(m.patUtil[key]||0)}matchUseCounts[label]=(matchUseCounts[label]||0)+use}return{newState:s,matchedCounts,matchedUtilities,matchUseCounts,matchedCountsPair,matchedUtilitiesPair}}function performSelfMatching(state,types,utilityMatrix,selfMatchEnabled,kSelf){const s=Object.assign({},state),matchedCounts={},matchedUtilities={},matchUseCounts={},matchedCountsPair={},matchedUtilitiesPair={};types.forEach(t=>{matchedCounts[t]=0,matchedUtilities[t]=0});for(const key of Object.keys(selfMatchEnabled||{})){if(!selfMatchEnabled[key])continue;const[p,d]=key.split("_"),u=utilityMatrix[p]&&null!=utilityMatrix[p][d]?utilityMatrix[p][d]:0;if(u<=0)continue;const stock=kSelf&&kSelf[key]?kSelf[key]:0,available=Math.max(0,(s[key]||0)-stock);available<=0||(s[key]-=available,matchedCounts[p]+=available,matchedUtilities[p]+=available*u,matchedCountsPair[key]=(matchedCountsPair[key]||0)+available,matchedUtilitiesPair[key]=(matchedUtilitiesPair[key]||0)+available*u,matchUseCounts["self:"+key]=(matchUseCounts["self:"+key]||0)+available)}return{newState:s,matchedCounts,matchedUtilities,matchUseCounts,matchedCountsPair,matchedUtilitiesPair}}function mergeMatchResults(cycleResult,selfResult,types){const mc={},mu={},muc=Object.assign({},cycleResult.matchUseCounts),mcp=Object.assign({},cycleResult.matchedCountsPair||{}),mup=Object.assign({},cycleResult.matchedUtilitiesPair||{});types.forEach(t=>{mc[t]=(cycleResult.matchedCounts[t]||0)+(selfResult.matchedCounts[t]||0),mu[t]=(cycleResult.matchedUtilities[t]||0)+(selfResult.matchedUtilities[t]||0)});for(const[k,v]of Object.entries(selfResult.matchUseCounts||{}))muc[k]=(muc[k]||0)+v;for(const[k,v]of Object.entries(selfResult.matchedCountsPair||{}))mcp[k]=(mcp[k]||0)+v;for(const[k,v]of Object.entries(selfResult.matchedUtilitiesPair||{}))mup[k]=(mup[k]||0)+v;return{matchedCounts:mc,matchedUtilities:mu,matchUseCounts:muc,matchedCountsPair:mcp,matchedUtilitiesPair:mup}}function applyDropout(state,types,departureProbs,departurePenalties,rng){const s=Object.assign({},state),droppedCounts={},droppedPenalties={},droppedCountsPair={};types.forEach(t=>{droppedCounts[t]=0,droppedPenalties[t]=0});for(const key of Object.keys(s)){const cnt=s[key]||0;if(cnt<=0)continue;const pt=key.split("_")[0],p=departureProbs[pt]||0,pen=departurePenalties[pt]||0,dropped=binomial(cnt,p,rng);s[key]-=dropped,droppedCounts[pt]+=dropped,droppedPenalties[pt]+=dropped*pen,droppedCountsPair[key]=(droppedCountsPair[key]||0)+dropped}return{newState:s,droppedCounts,droppedPenalties,droppedCountsPair}}function applyDropoutCRN(gState,aState,types,departureProbs,departurePenalties,roundSeed,pairKeysList){const gs=Object.assign({},gState),as=Object.assign({},aState),gdc={},adc={},gdp={},adp={},gdcp={},adcp={};types.forEach(t=>{gdc[t]=0,adc[t]=0,gdp[t]=0,adp[t]=0});for(let idx=0;idx<pairKeysList.length;idx++){const key=pairKeysList[idx],gCnt=gs[key]||0,aCnt=as[key]||0;if(gCnt<=0&&aCnt<=0)continue;const pt=key.split("_")[0],p=departureProbs[pt]||0,pen=departurePenalties[pt]||0,keyRng=mulberry32(seedForKey(roundSeed,idx)),minCnt=Math.min(gCnt,aCnt);let sharedDrop=0;for(let i=0;i<minCnt;i++)keyRng()<p&&sharedDrop++;let gExtraDrop=0,aExtraDrop=0;for(let i=0;i<gCnt-minCnt;i++)keyRng()<p&&gExtraDrop++;for(let i=0;i<aCnt-minCnt;i++)keyRng()<p&&aExtraDrop++;const gD=sharedDrop+gExtraDrop,aD=sharedDrop+aExtraDrop;gs[key]-=gD,as[key]-=aD,gdc[pt]+=gD,adc[pt]+=aD,gdp[pt]+=gD*pen,adp[pt]+=aD*pen,gdcp[key]=(gdcp[key]||0)+gD,adcp[key]=(adcp[key]||0)+aD}return{gResult:{newState:gs,droppedCounts:gdc,droppedPenalties:gdp,droppedCountsPair:gdcp},aResult:{newState:as,droppedCounts:adc,droppedPenalties:adp,droppedCountsPair:adcp}}}function initStats(types,pairKeys){const o={matchedCounts:{},matchedUtilities:{},droppedCounts:{},droppedPenalties:{},matchUseCounts:{},matchedCountsPair:{},matchedUtilitiesPair:{},droppedCountsPair:{},remainingCountsType:{},remainingCountsPair:{},arrivedCounts:{},arrivedCountsPair:{}};return types.forEach(t=>{o.matchedCounts[t]=0,o.matchedUtilities[t]=0,o.droppedCounts[t]=0,o.droppedPenalties[t]=0,o.remainingCountsType[t]=0,o.arrivedCounts[t]=0}),(pairKeys||[]).forEach(k=>{o.matchedCountsPair[k]=0,o.matchedUtilitiesPair[k]=0,o.droppedCountsPair[k]=0,o.remainingCountsPair[k]=0,o.arrivedCountsPair[k]=0}),o}function addStats(acc,matchResult,dropResult,types,pairKeys,remainingState,arrivals){types.forEach(t=>{if(acc.matchedCounts[t]+=matchResult.matchedCounts[t]||0,acc.matchedUtilities[t]+=matchResult.matchedUtilities[t]||0,acc.droppedCounts[t]+=dropResult.droppedCounts[t]||0,acc.droppedPenalties[t]+=dropResult.droppedPenalties[t]||0,remainingState){let remT=0;for(const k of pairKeys||[])k.split("_")[0]===t&&(remT+=remainingState[k]||0);acc.remainingCountsType[t]=(acc.remainingCountsType[t]||0)+remT}if(arrivals){let arrT=0;for(const k of pairKeys||[])k.split("_")[0]===t&&(arrT+=arrivals[k]||0);acc.arrivedCounts[t]=(acc.arrivedCounts[t]||0)+arrT}}),(pairKeys||[]).forEach(k=>{acc.matchedCountsPair[k]=(acc.matchedCountsPair[k]||0)+(matchResult.matchedCountsPair?.[k]||0),acc.matchedUtilitiesPair[k]=(acc.matchedUtilitiesPair[k]||0)+(matchResult.matchedUtilitiesPair?.[k]||0),acc.droppedCountsPair[k]=(acc.droppedCountsPair[k]||0)+(dropResult.droppedCountsPair?.[k]||0),remainingState&&(acc.remainingCountsPair[k]=(acc.remainingCountsPair[k]||0)+(remainingState[k]||0)),arrivals&&(acc.arrivedCountsPair[k]=(acc.arrivedCountsPair[k]||0)+(arrivals[k]||0))});for(const[k,v]of Object.entries(matchResult.matchUseCounts||{}))acc.matchUseCounts[k]=(acc.matchUseCounts[k]||0)+v}let stopFlag=!1;function runSimulation(settings){stopFlag=!1;const{types,arrivalRates,utilityMatrix,departureProbs,departurePenalties,warmupRounds,simRounds,numRepetitions,kPairCycles,selfMatchEnabled,kSelf,maxCycleLength,matchingMode}=settings,masterRng=mulberry32(null!=settings.seed&&""!==settings.seed?+settings.seed>>>0:(Date.now()^(4294967295*Math.random()|0))>>>0),matches=generateMatches(types,utilityMatrix,maxCycleLength||3,selfMatchEnabled),pairKeys=[];for(const p of types)for(const d of types)p!==d&&pairKeys.push(p+"_"+d);const totalRounds=warmupRounds+simRounds,doMatch="ilp"===matchingMode?performMatchingILP:performMatching;for(let rep=0;rep<numRepetitions;rep++){if(stopFlag)return;const repRng=mulberry32(4294967296*masterRng()>>>0),arrivalSeed=4294967296*repRng()>>>0,dropoutSeed=4294967296*repRng()>>>0,rngArrival=mulberry32(arrivalSeed),rngDropoutMaster=mulberry32(dropoutSeed);let gState={},aState={};pairKeys.forEach(k=>{gState[k]=0,aState[k]=0});const gStats=initStats(types,pairKeys),aStats=initStats(types,pairKeys);for(let round=0;round<totalRounds;round++){if(stopFlag)return;const roundArrivals={};for(const key of pairKeys){const arr=poisson(arrivalRates[key]||0,rngArrival);roundArrivals[key]=arr,gState[key]=(gState[key]||0)+arr,aState[key]=(aState[key]||0)+arr}const gMatch=doMatch(gState,matches,types,null);gState=gMatch.newState;const aMatch=doMatch(aState,matches,types,kPairCycles);aState=aMatch.newState;const gSelf=performSelfMatching(gState,types,utilityMatrix,selfMatchEnabled,null);gState=gSelf.newState;const aSelf=performSelfMatching(aState,types,utilityMatrix,selfMatchEnabled,kSelf);aState=aSelf.newState;const gVulnerable=Object.assign({},gState),aVulnerable=Object.assign({},aState),roundDropSeed=4294967296*rngDropoutMaster()>>>0,{gResult:gDrop,aResult:aDrop}=applyDropoutCRN(gState,aState,types,departureProbs,departurePenalties,roundDropSeed,pairKeys);gState=gDrop.newState,aState=aDrop.newState,round>=warmupRounds&&(addStats(gStats,mergeMatchResults(gMatch,gSelf,types),gDrop,types,pairKeys,gVulnerable,roundArrivals),addStats(aStats,mergeMatchResults(aMatch,aSelf,types),aDrop,types,pairKeys,aVulnerable,roundArrivals)),round%5==0&&self.postMessage({type:"progress",rep,round,totalRounds})}self.postMessage({type:"result",rep,greedy:gStats,alt:aStats})}self.postMessage({type:"complete"})}function runSensitivity(settings){stopFlag=!1;const{types,arrivalRates,utilityMatrix,departureProbs,departurePenalties,warmupRounds,simRounds,numRepetitions,kPairCycles,selfMatchEnabled,maxCycleLength,matchingMode,sweepMode,sweepSelfKey,sweepMax,sweepStep,sweepKSelfBase}=settings,masterSeed=null!=settings.seed&&""!==settings.seed?+settings.seed>>>0:(Date.now()^(4294967295*Math.random()|0))>>>0,matches=generateMatches(types,utilityMatrix,maxCycleLength||3,selfMatchEnabled),pairKeys=[];for(const p of types)for(const d of types)p!==d&&pairKeys.push(p+"_"+d);const totalRounds=warmupRounds+simRounds,doMatch="ilp"===matchingMode?performMatchingILP:performMatching,step=Math.max(1,sweepStep||1),maxVal=Math.max(0,sweepMax||10),sweepValues=[];for(let v=0;v<=maxVal;v+=step)sweepValues.push(v);for(let vi=0;vi<sweepValues.length;vi++){if(stopFlag)return;const kv=sweepValues[vi];let sSelf;if("all"===sweepMode){sSelf={};for(const key of Object.keys(sweepKSelfBase||{}))sSelf[key]=kv}else sSelf=JSON.parse(JSON.stringify(sweepKSelfBase||{})),sweepSelfKey&&(sSelf[sweepSelfKey]=kv);const crnRng=mulberry32(masterSeed),gMatchedType={},gDroppedType={},aMatchedType={},aDroppedType={},gMatchedPair={},gDroppedPair={},aMatchedPair={},aDroppedPair={};types.forEach(t=>{gMatchedType[t]=0,gDroppedType[t]=0,aMatchedType[t]=0,aDroppedType[t]=0}),pairKeys.forEach(k=>{gMatchedPair[k]=0,gDroppedPair[k]=0,aMatchedPair[k]=0,aDroppedPair[k]=0});let nReps=0;for(let rep=0;rep<numRepetitions;rep++){if(stopFlag)return;const repRng=mulberry32(4294967296*crnRng()>>>0),arrivalSeed=4294967296*repRng()>>>0,dropoutSeed=4294967296*repRng()>>>0,rngA=mulberry32(arrivalSeed),rngDM=mulberry32(dropoutSeed);let gS={},aS={};pairKeys.forEach(k=>{gS[k]=0,aS[k]=0});const gStats=initStats(types,pairKeys),aStats=initStats(types,pairKeys);for(let round=0;round<totalRounds;round++){if(stopFlag)return;for(const key of pairKeys){const arr=poisson(arrivalRates[key]||0,rngA);gS[key]=(gS[key]||0)+arr,aS[key]=(aS[key]||0)+arr}const gM=doMatch(gS,matches,types,null);gS=gM.newState;const aM=doMatch(aS,matches,types,kPairCycles);aS=aM.newState;const gSM=performSelfMatching(gS,types,utilityMatrix,selfMatchEnabled,null);gS=gSM.newState;const aSM=performSelfMatching(aS,types,utilityMatrix,selfMatchEnabled,sSelf);aS=aSM.newState;const gV=Object.assign({},gS),aV=Object.assign({},aS),rds=4294967296*rngDM()>>>0,{gResult:gD,aResult:aD}=applyDropoutCRN(gS,aS,types,departureProbs,departurePenalties,rds,pairKeys);gS=gD.newState,aS=aD.newState,round>=warmupRounds&&(addStats(gStats,mergeMatchResults(gM,gSM,types),gD,types,pairKeys,gV),addStats(aStats,mergeMatchResults(aM,aSM,types),aD,types,pairKeys,aV))}types.forEach(t=>{gMatchedType[t]+=gStats.matchedCounts[t]||0,gDroppedType[t]+=gStats.droppedCounts[t]||0,aMatchedType[t]+=aStats.matchedCounts[t]||0,aDroppedType[t]+=aStats.droppedCounts[t]||0}),pairKeys.forEach(k=>{gMatchedPair[k]+=gStats.matchedCountsPair[k]||0,gDroppedPair[k]+=gStats.droppedCountsPair[k]||0,aMatchedPair[k]+=aStats.matchedCountsPair[k]||0,aDroppedPair[k]+=aStats.droppedCountsPair[k]||0}),nReps++}const avgObj=(obj,n)=>{const r={};for(const[k,v]of Object.entries(obj))r[k]=n>0?v/n:0;return r};self.postMessage({type:"sensitivity_result",sweepValue:kv,sweepIndex:vi,totalSweepValues:sweepValues.length,greedyData:{matchedByType:avgObj(gMatchedType,nReps),droppedByType:avgObj(gDroppedType,nReps),matchedByPair:avgObj(gMatchedPair,nReps),droppedByPair:avgObj(gDroppedPair,nReps)},altData:{matchedByType:avgObj(aMatchedType,nReps),droppedByType:avgObj(aDroppedType,nReps),matchedByPair:avgObj(aMatchedPair,nReps),droppedByPair:avgObj(aDroppedPair,nReps)}})}self.postMessage({type:"sensitivity_complete"})}self.onmessage=function(e){if("start"===e.data.type)try{runSimulation(e.data.settings)}catch(err){self.postMessage({type:"error",message:err.message})}else if("sensitivity_start"===e.data.type)try{runSensitivity(e.data.settings)}catch(err){self.postMessage({type:"error",message:err.message})}else"stop"===e.data.type&&(stopFlag=!0)};
+`;
+
+// ─────────────────────────────────────────────
+// Default data for ABO blood types
+// ─────────────────────────────────────────────
+const ALL_ABO_TYPES = ['A', 'B', 'AB', 'O'];
+const BLOOD_TYPES = ['A', 'B', 'AB', 'O'];
+
+// Relative arrival-rate weights (symmetric; 0 for same-type)
+const DEFAULT_ARRIVAL_WEIGHTS = {
+  'O_A': 0.17575, 'A_O': 0.17575,
+  'O_B': 0.057,   'B_O': 0.057,
+  'O_AB': 0.016625,'AB_O': 0.016625,
+  'A_B': 0.0444,  'B_A': 0.0444,
+  'A_AB': 0.01295,'AB_A': 0.01295,
+  'B_AB': 0.0042, 'AB_B': 0.0042
+};
+
+// ABO compatibility: utility[patient][donor]
+const DEFAULT_UTILITY = {
+  'A':  { 'A': 1, 'B': 0, 'AB': 0, 'O': 1 },
+  'B':  { 'A': 0, 'B': 1, 'AB': 0, 'O': 1 },
+  'AB': { 'A': 1, 'B': 1, 'AB': 1, 'O': 1 },
+  'O':  { 'A': 0, 'B': 0, 'AB': 0, 'O': 1 }
+};
+
+// ─────────────────────────────────────────────
+// Vue application
+// ─────────────────────────────────────────────
+const { createApp } = Vue;
+
+createApp({
+  data() {
+    return {
+      currentStep: 1,
+      steps: [
+        { id: 1, label: 'Types' },
+        { id: 2, label: 'Arrival Rates' },
+        { id: 3, label: 'Utility' },
+        { id: 4, label: 'Departure' },
+        { id: 5, label: 'Parameters' },
+        { id: 6, label: 'Simulate' },
+        { id: 7, label: 'Sensitivity Analysis' },
+      ],
+      typeError: '',
+      settings: {
+        types: [],
+        totalArrivals: 200,
+        arrivalRates: {},
+        utilityMatrix: {},
+        departureProbs: {},
+        departurePenalties: {},
+        warmupRounds: 20,
+        simRounds: 100,
+        numRepetitions: 20,
+        kPairCycles: {},
+        kPairEnabled: false,
+        selfMatchEnabled: {},
+        kSelf: {},
+        maxCycleLength: 3,
+        rngSeed: null,
+        matchingMode: 'greedy',
+      },
+      globalK: 0,
+      globalKSelf: 1,
+      bulkKPairType: '',
+      bulkKPairValue: 0,
+      // Simulation state
+      isRunning: false,
+      currentRep: -1,
+      results: [],
+      worker: null,
+      // UI
+      showShareModal: false,
+      copied: false,
+      showUnusedCycles: false,
+      // Column toggles for results table
+      showPct: true,
+      showNum: true,
+      showPctDep: false,
+      showNumDep: false,
+      showTotal: false,
+      showUtil: false,
+      showRemaining: false,
+      showPerPair: false,
+      // Type/pair filter for results table (list of hidden group keys)
+      hiddenGroups: [],
+      // Column toggles for difference table (Alt - Greedy)
+      diffShowPct: true,
+      diffShowNum: true,
+      diffShowPctDep: false,
+      diffShowNumDep: false,
+      diffShowTotal: false,
+      diffShowUtil: false,
+      diffShowRemaining: false,
+      diffShowPerPair: false,
+      diffShowStd: true,
+      diffHiddenGroups: [],
+      // Seed input visibility
+      showSeedInput: false,
+      // Sensitivity analysis state
+      sens: {
+        sweepMode: 'single',    // 'single' | 'all'
+        sweepSelfKey: '',       // selected self-match pair key for single mode
+        maxVal: 10,
+        step: 1,
+        numReps: null,          // null = use main settings.numRepetitions
+        matchingMode: 'greedy', // 'greedy' | 'ilp'
+        seed: null,             // null = random
+        showSeedInput: false,
+        yMetric: 'pct',         // 'pct' = % matched, 'dep' = % departures
+        yGroup: '_overall',     // '_overall' | blood-type key | pair-type key
+        running: false,
+        progress: 0,            // 0–100
+        results: [],            // [{sweepValue, greedyData, altData}]
+        sliderIdx: 0,           // index into results for interactive slider
+        worker: null,
+      },
+    };
+  },
+
+  computed: {
+    nonSamePairs() {
+      const pairs = [];
+      for (const p of this.settings.types)
+        for (const d of this.settings.types)
+          if (p !== d) pairs.push({ key: `${p}_${d}`, patient: p, donor: d });
+      return pairs;
+    },
+    selfMatchEligiblePairs() {
+      return this.nonSamePairs.filter(pk =>
+        (this.settings.utilityMatrix[pk.patient]?.[pk.donor] ?? 0) > 0
+      );
+    },
+    kSelfPairs() {
+      return this.nonSamePairs.filter(pk =>
+        !!(this.settings.selfMatchEnabled[pk.key])
+      );
+    },
+    validMatches() {
+      return this.computeMatchesLocal(
+        this.settings.types, this.settings.utilityMatrix,
+        this.settings.maxCycleLength || 3, this.settings.selfMatchEnabled
+      );
+    },
+    matchUsageSummary() {
+      const done = this.results.filter(r => r.status === 'done');
+      if (!done.length) return [];
+      // Aggregate counts across completed reps
+      const gTotal = {}, aTotal = {};
+      for (const r of done) {
+        for (const [k, v] of Object.entries(r.greedy?.matchUseCounts || {}))
+          gTotal[k] = (gTotal[k] || 0) + v;
+        for (const [k, v] of Object.entries(r.alt?.matchUseCounts || {}))
+          aTotal[k] = (aTotal[k] || 0) + v;
+      }
+      const gSum = Object.values(gTotal).reduce((a, b) => a + b, 0);
+      const aSum = Object.values(aTotal).reduce((a, b) => a + b, 0);
+      return this.validMatches.map(m => {
+        const gCount = gTotal[m.label] || 0;
+        const aCount = aTotal[m.label] || 0;
+        const gPctNum = gSum > 0 ? (100 * gCount / gSum) : 0;
+        const aPctNum = aSum > 0 ? (100 * aCount / aSum) : 0;
+        return {
+          label: m.label, pairs: m.pairs, cycleType: m.cycleType, avgUtil: m.avgUtil,
+          gCount, aCount,
+          gPctNum, aPctNum,
+          gPct: gSum > 0 ? gPctNum.toFixed(1) + '%' : '—',
+          aPct: aSum > 0 ? aPctNum.toFixed(1) + '%' : '—',
+        };
+      });
+    },
+    selfMatchSummary() {
+      const done = this.results.filter(r => r.status === 'done');
+      if (!done.length) return [];
+      const gTotal = {}, aTotal = {};
+      for (const r of done) {
+        for (const [k, v] of Object.entries(r.greedy?.matchUseCounts || {}))
+          if (k.startsWith('self:')) gTotal[k] = (gTotal[k] || 0) + v;
+        for (const [k, v] of Object.entries(r.alt?.matchUseCounts || {}))
+          if (k.startsWith('self:')) aTotal[k] = (aTotal[k] || 0) + v;
+      }
+      const allKeys = new Set([...Object.keys(gTotal), ...Object.keys(aTotal)]);
+      const gSum = Object.values(gTotal).reduce((a, b) => a + b, 0);
+      const aSum = Object.values(aTotal).reduce((a, b) => a + b, 0);
+      return [...allKeys].map(k => {
+        const pairKey = k.slice(5); // strip 'self:'
+        const [patient, donor] = pairKey.split('_');
+        const u = this.settings.utilityMatrix[patient]?.[donor] ?? 0;
+        const gCount = gTotal[k] || 0;
+        const aCount = aTotal[k] || 0;
+        const gPctNum = gSum > 0 ? (100 * gCount / gSum) : 0;
+        const aPctNum = aSum > 0 ? (100 * aCount / aSum) : 0;
+        return {
+          key: k, pairKey, patient, donor, util: u,
+          gCount, aCount, gPctNum, aPctNum,
+          gPct: gSum > 0 ? gPctNum.toFixed(1) + '%' : '—',
+          aPct: aSum > 0 ? aPctNum.toFixed(1) + '%' : '—',
+        };
+      }).sort((a, b) => a.pairKey.localeCompare(b.pairKey));
+    },
+    shareUrl() {
+      try {
+        return location.href.split('#')[0] + '#' + this.encodeSettings();
+      } catch { return location.href; }
+    },
+
+    // ── Sensitivity chart layout ────────────────
+    sensChartPad()  { return 50; },
+    sensChartW()    { return Math.max(400, Math.min(700, (this.sens.results.length || 2) * 30 + 60)); },
+    sensChartH()    { return 220; },
+    sensChartWidth(){ return this.sensChartPad + this.sensChartW + 20; },
+    sensXLabels() {
+      if (!this.sens.results.length) return [];
+      return this.sens.results.map((r, i) => ({
+        x: r.sweepValue,
+        px: (i / Math.max(1, this.sens.results.length - 1)) * this.sensChartW,
+      }));
+    },
+    sensGreedyPoints() {
+      return this.sens.results.map((r, i) => [
+        this.sensChartPad + (i / Math.max(1, this.sens.results.length - 1)) * this.sensChartW,
+        this.sensChartPadYpx(this.sensYForDataPoint(r.greedyData) ?? 0),
+      ]);
+    },
+    sensAltPoints() {
+      return this.sens.results.map((r, i) => [
+        this.sensChartPad + (i / Math.max(1, this.sens.results.length - 1)) * this.sensChartW,
+        this.sensChartPadYpx(this.sensYForDataPoint(r.altData) ?? 0),
+      ]);
+    },
+    sensSliderGreedy() {
+      const r = this.sens.results[this.sens.sliderIdx];
+      return r ? this.sensYForDataPoint(r.greedyData) : null;
+    },
+    sensSliderAlt() {
+      const r = this.sens.results[this.sens.sliderIdx];
+      return r ? this.sensYForDataPoint(r.altData) : null;
+    },
+    sensSliderXpx() {
+      const n = this.sens.results.length;
+      if (n < 2) return this.sensChartPad;
+      return this.sensChartPad + (this.sens.sliderIdx / (n - 1)) * this.sensChartW;
+    },
+    // Dynamic y-axis max for sensitivity chart (only scales down for % Departures)
+    sensYMax() {
+      if (this.sens.yMetric !== 'dep' || !this.sens.results.length) return 100;
+      const allVals = this.sens.results.flatMap(r => [
+        this.sensYForDataPoint(r.greedyData),
+        this.sensYForDataPoint(r.altData),
+      ]).filter(v => v != null && isFinite(v));
+      if (!allVals.length) return 10;
+      const maxVal = Math.max(...allVals);
+      if (maxVal <= 0) return 10;
+      // Find a nice round ceiling ~10% above the max
+      const target = Math.max(maxVal * 1.1, 0.001);
+      const magnitude = Math.pow(10, Math.floor(Math.log10(target)));
+      const niceCeil = [1, 2, 5, 10].map(f => f * magnitude).find(c => c >= target) || (10 * magnitude);
+      return niceCeil;
+    },
+    // Gridline tick values for the sensitivity chart y-axis
+    sensYGridlines() {
+      const yMax = this.sensYMax;
+      if (this.sens.yMetric !== 'dep') return [0, 20, 40, 60, 80, 100];
+      // Generate ~5 evenly-spaced nice ticks from 0 to yMax
+      const roughStep = Math.max(yMax / 5, 0.001);
+      const magnitude = Math.pow(10, Math.floor(Math.log10(roughStep)));
+      const niceStep = [1, 2, 5].map(f => f * magnitude).find(s => s >= roughStep) || (10 * magnitude);
+      const ticks = [];
+      for (let v = 0; v <= yMax + niceStep * 0.001; v += niceStep) {
+        ticks.push(Math.round(v * 1e9) / 1e9);
+      }
+      return ticks;
+    },
+    tableColumns() {
+      const groups = [];
+      if (this.showPerPair) {
+        for (const pk of this.nonSamePairs)
+          if (!this.hiddenGroups.includes(pk.key))
+            groups.push({ key: pk.key, label: pk.key.replace('_', ' / '), isPair: true });
+      } else {
+        for (const t of this.settings.types)
+          if (!this.hiddenGroups.includes(t))
+            groups.push({ key: t, label: t, isPair: false });
+        groups.push({ key: '_overall', label: 'Overall', isPair: false });
+      }
+      const cols = [];
+      for (const g of groups) {
+        if (this.showPct)       cols.push({ id: g.key+'_pct',    groupKey: g.key, stat: 'pct',    header: g.label+' %M',  isPair: g.isPair });
+        if (this.showNum)       cols.push({ id: g.key+'_num',    groupKey: g.key, stat: 'num',    header: g.label+' #M',  isPair: g.isPair });
+        if (this.showPctDep)    cols.push({ id: g.key+'_pctDep', groupKey: g.key, stat: 'pctDep', header: g.label+' %D',  isPair: g.isPair });
+        if (this.showNumDep)    cols.push({ id: g.key+'_numDep', groupKey: g.key, stat: 'numDep', header: g.label+' #D',  isPair: g.isPair });
+        if (this.showTotal)     cols.push({ id: g.key+'_total',  groupKey: g.key, stat: 'total',  header: g.label+' #T',  isPair: g.isPair });
+        if (this.showUtil)      cols.push({ id: g.key+'_util',   groupKey: g.key, stat: 'util',   header: g.label+' Ū',   isPair: g.isPair });
+        if (this.showRemaining) cols.push({ id: g.key+'_rem',    groupKey: g.key, stat: 'rem',    header: g.label+' Rem', isPair: g.isPair });
+      }
+      return cols;
+    },
+    avgRow() {
+      const done = this.results.filter(r => r.status === 'done');
+      if (!done.length) return null;
+      const simRounds = this.settings.simRounds;
+      const arrAvg = arr => arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : null;
+
+      const computeAvg = (statsKey) => {
+        const result = {};
+        // Per type
+        for (const t of this.settings.types) {
+          const pcts = [], nums = [], pctDeps = [], numDeps = [], totals = [], utils = [], rems = [];
+          for (const r of done) {
+            const s = r[statsKey]; if (!s) continue;
+            const m = s.matchedCounts?.[t] || 0, d = s.droppedCounts?.[t] || 0;
+            const u = s.matchedUtilities?.[t] || 0, rem = s.remainingCountsType?.[t] || 0;
+            const arrived = s.arrivedCounts?.[t] || 0;
+            if (m + d > 0) pcts.push(100 * m / (m + d));
+            nums.push(m);
+            if (m + d > 0) pctDeps.push(100 * d / (m + d));
+            numDeps.push(d);
+            totals.push(arrived);
+            if (m > 0) utils.push(u / m);
+            rems.push(rem / simRounds);
+          }
+          result[t] = {
+            pct:    arrAvg(pcts)    != null ? arrAvg(pcts).toFixed(1)    + '%' : '—',
+            num:    arrAvg(nums)    != null ? arrAvg(nums).toFixed(0)          : '—',
+            pctDep: arrAvg(pctDeps) != null ? arrAvg(pctDeps).toFixed(1) + '%' : '—',
+            numDep: arrAvg(numDeps) != null ? arrAvg(numDeps).toFixed(0)       : '—',
+            total:  arrAvg(totals)  != null ? arrAvg(totals).toFixed(0)        : '—',
+            util:   arrAvg(utils)   != null ? arrAvg(utils).toFixed(3)         : '—',
+            rem:    arrAvg(rems)    != null ? arrAvg(rems).toFixed(1)          : '—',
+          };
+        }
+        // Per pair
+        for (const pk of this.nonSamePairs) {
+          const pcts = [], nums = [], pctDeps = [], numDeps = [], totals = [], utils = [], rems = [];
+          for (const r of done) {
+            const s = r[statsKey]; if (!s) continue;
+            const m = s.matchedCountsPair?.[pk.key] || 0, d = s.droppedCountsPair?.[pk.key] || 0;
+            const u = s.matchedUtilitiesPair?.[pk.key] || 0, rem = s.remainingCountsPair?.[pk.key] || 0;
+            const arrived = s.arrivedCountsPair?.[pk.key] || 0;
+            if (m + d > 0) pcts.push(100 * m / (m + d));
+            nums.push(m);
+            if (m + d > 0) pctDeps.push(100 * d / (m + d));
+            numDeps.push(d);
+            totals.push(arrived);
+            if (m > 0) utils.push(u / m);
+            rems.push(rem / simRounds);
+          }
+          result[pk.key] = {
+            pct:    arrAvg(pcts)    != null ? arrAvg(pcts).toFixed(1)    + '%' : '—',
+            num:    arrAvg(nums)    != null ? arrAvg(nums).toFixed(0)          : '—',
+            pctDep: arrAvg(pctDeps) != null ? arrAvg(pctDeps).toFixed(1) + '%' : '—',
+            numDep: arrAvg(numDeps) != null ? arrAvg(numDeps).toFixed(0)       : '—',
+            total:  arrAvg(totals)  != null ? arrAvg(totals).toFixed(0)        : '—',
+            util:   arrAvg(utils)   != null ? arrAvg(utils).toFixed(3)         : '—',
+            rem:    arrAvg(rems)    != null ? arrAvg(rems).toFixed(1)          : '—',
+          };
+        }
+        // Overall
+        const pcts = [], nums = [], pctDeps = [], numDeps = [], totals = [], utils = [], rems = [];
+        for (const r of done) {
+          const s = r[statsKey]; if (!s) continue;
+          const m = Object.values(s.matchedCounts || {}).reduce((a, b) => a + b, 0);
+          const d = Object.values(s.droppedCounts  || {}).reduce((a, b) => a + b, 0);
+          const u = Object.values(s.matchedUtilities || {}).reduce((a, b) => a + b, 0);
+          const rem = Object.values(s.remainingCountsType || {}).reduce((a, b) => a + b, 0);
+          const arrived = Object.values(s.arrivedCounts || {}).reduce((a, b) => a + b, 0);
+          if (m + d > 0) pcts.push(100 * m / (m + d));
+          nums.push(m);
+          if (m + d > 0) pctDeps.push(100 * d / (m + d));
+          numDeps.push(d);
+          totals.push(arrived);
+          if (m > 0) utils.push(u / m);
+          rems.push(rem / simRounds);
+        }
+        result['_overall'] = {
+          pct:    arrAvg(pcts)    != null ? arrAvg(pcts).toFixed(1)    + '%' : '—',
+          num:    arrAvg(nums)    != null ? arrAvg(nums).toFixed(0)          : '—',
+          pctDep: arrAvg(pctDeps) != null ? arrAvg(pctDeps).toFixed(1) + '%' : '—',
+          numDep: arrAvg(numDeps) != null ? arrAvg(numDeps).toFixed(0)       : '—',
+          total:  arrAvg(totals)  != null ? arrAvg(totals).toFixed(0)        : '—',
+          util:   arrAvg(utils)   != null ? arrAvg(utils).toFixed(3)         : '—',
+          rem:    arrAvg(rems)    != null ? arrAvg(rems).toFixed(1)          : '—',
+        };
+        return result;
+      };
+      return { greedy: computeAvg('greedy'), alt: computeAvg('alt') };
+    },
+    diffTableColumns() {
+      const groups = [];
+      if (this.diffShowPerPair) {
+        for (const pk of this.nonSamePairs)
+          if (!this.diffHiddenGroups.includes(pk.key))
+            groups.push({ key: pk.key, label: pk.key.replace('_', ' / '), isPair: true });
+      } else {
+        for (const t of this.settings.types)
+          if (!this.diffHiddenGroups.includes(t))
+            groups.push({ key: t, label: t, isPair: false });
+        groups.push({ key: '_overall', label: 'Overall', isPair: false });
+      }
+      const cols = [];
+      for (const g of groups) {
+        if (this.diffShowPct)       cols.push({ id: g.key+'_pct',    groupKey: g.key, stat: 'pct',    header: g.label+' %M',  isPair: g.isPair });
+        if (this.diffShowNum)       cols.push({ id: g.key+'_num',    groupKey: g.key, stat: 'num',    header: g.label+' #M',  isPair: g.isPair });
+        if (this.diffShowPctDep)    cols.push({ id: g.key+'_pctDep', groupKey: g.key, stat: 'pctDep', header: g.label+' %D',  isPair: g.isPair });
+        if (this.diffShowNumDep)    cols.push({ id: g.key+'_numDep', groupKey: g.key, stat: 'numDep', header: g.label+' #D',  isPair: g.isPair });
+        if (this.diffShowTotal)     cols.push({ id: g.key+'_total',  groupKey: g.key, stat: 'total',  header: g.label+' #T',  isPair: g.isPair });
+        if (this.diffShowUtil)      cols.push({ id: g.key+'_util',   groupKey: g.key, stat: 'util',   header: g.label+' Ū',   isPair: g.isPair });
+        if (this.diffShowRemaining) cols.push({ id: g.key+'_rem',    groupKey: g.key, stat: 'rem',    header: g.label+' Rem', isPair: g.isPair });
+      }
+      return cols;
+    },
+    diffRow() {
+      const done = this.results.filter(r => r.status === 'done');
+      if (!done.length) return null;
+      const simRounds = this.settings.simRounds;
+      const arrAvg = arr => arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : null;
+      const arrStd = arr => {
+        if (arr.length < 2) return null;
+        const mean = arr.reduce((a, b) => a + b, 0) / arr.length;
+        const variance = arr.reduce((a, b) => a + (b - mean) ** 2, 0) / (arr.length - 1);
+        return Math.sqrt(variance);
+      };
+
+      // Compute per-rep raw numeric values for one policy and one group
+      const getRawVals = (statsKey, key, isPair) => {
+        const pcts = [], nums = [], pctDeps = [], numDeps = [], totals = [], utils = [], rems = [];
+        for (const r of done) {
+          const s = r[statsKey]; if (!s) continue;
+          let m, d, u, rem, arrived;
+          if (key === '_overall') {
+            m       = Object.values(s.matchedCounts    || {}).reduce((a, b) => a + b, 0);
+            d       = Object.values(s.droppedCounts    || {}).reduce((a, b) => a + b, 0);
+            u       = Object.values(s.matchedUtilities || {}).reduce((a, b) => a + b, 0);
+            rem     = Object.values(s.remainingCountsType || {}).reduce((a, b) => a + b, 0);
+            arrived = Object.values(s.arrivedCounts    || {}).reduce((a, b) => a + b, 0);
+          } else if (isPair) {
+            m       = s.matchedCountsPair?.[key]    || 0;
+            d       = s.droppedCountsPair?.[key]    || 0;
+            u       = s.matchedUtilitiesPair?.[key] || 0;
+            rem     = s.remainingCountsPair?.[key]  || 0;
+            arrived = s.arrivedCountsPair?.[key]    || 0;
+          } else {
+            m       = s.matchedCounts?.[key]       || 0;
+            d       = s.droppedCounts?.[key]       || 0;
+            u       = s.matchedUtilities?.[key]    || 0;
+            rem     = s.remainingCountsType?.[key] || 0;
+            arrived = s.arrivedCounts?.[key]       || 0;
+          }
+          pcts.push((m + d > 0) ? 100 * m / (m + d) : null);
+          nums.push(m);
+          pctDeps.push((m + d > 0) ? 100 * d / (m + d) : null);
+          numDeps.push(d);
+          totals.push(arrived);
+          utils.push(m > 0 ? u / m : null);
+          rems.push(rem / simRounds);
+        }
+        return { pcts, nums, pctDeps, numDeps, totals, utils, rems };
+      };
+
+      const avg = {}, std = {};
+      const allGroups = [];
+      for (const t of this.settings.types) allGroups.push({ key: t, isPair: false });
+      for (const pk of this.nonSamePairs)  allGroups.push({ key: pk.key, isPair: true });
+      allGroups.push({ key: '_overall', isPair: false });
+
+      for (const g of allGroups) {
+        const gv = getRawVals('greedy', g.key, g.isPair);
+        const av = getRawVals('alt',    g.key, g.isPair);
+        const fmtAvgDiff = (gArr, aArr, digits, suffix) => {
+          const diffs = gArr.map((gv, i) => (gv != null && aArr[i] != null) ? aArr[i] - gv : null).filter(x => x != null);
+          const a = arrAvg(diffs);
+          return a != null ? a.toFixed(digits) + (suffix || '') : null;
+        };
+        const fmtStdDiff = (gArr, aArr, digits, suffix) => {
+          const diffs = gArr.map((gv, i) => (gv != null && aArr[i] != null) ? aArr[i] - gv : null).filter(x => x != null);
+          const s = arrStd(diffs);
+          return s != null ? s.toFixed(digits) + (suffix || '') : null;
+        };
+        avg[g.key] = {
+          pct:    fmtAvgDiff(gv.pcts,    av.pcts,    2, '%'),
+          num:    fmtAvgDiff(gv.nums,    av.nums,    2),
+          pctDep: fmtAvgDiff(gv.pctDeps, av.pctDeps, 2, '%'),
+          numDep: fmtAvgDiff(gv.numDeps, av.numDeps, 2),
+          total:  fmtAvgDiff(gv.totals,  av.totals,  2),
+          util:   fmtAvgDiff(gv.utils,   av.utils,   2),
+          rem:    fmtAvgDiff(gv.rems,    av.rems,    2),
+        };
+        std[g.key] = {
+          pct:    fmtStdDiff(gv.pcts,    av.pcts,    4, '%'),
+          num:    fmtStdDiff(gv.nums,    av.nums,    4),
+          pctDep: fmtStdDiff(gv.pctDeps, av.pctDeps, 4, '%'),
+          numDep: fmtStdDiff(gv.numDeps, av.numDeps, 4),
+          total:  fmtStdDiff(gv.totals,  av.totals,  4),
+          util:   fmtStdDiff(gv.utils,   av.utils,   4),
+          rem:    fmtStdDiff(gv.rems,    av.rems,    4),
+        };
+      }
+      return { avg, std };
+    },
+  },
+
+  watch: {
+    settings: {
+      deep: true,
+      handler() {
+        if (this.isRunning || this.results.length) {
+          if (this.worker) { this.worker.terminate(); this.worker = null; }
+          this.isRunning = false;
+          this.results = [];
+          this.currentRep = -1;
+        }
+      }
+    }
+  },
+
+  methods: {
+    // ── Wizard navigation ──────────────────────
+    nextStep() { if (this.currentStep < 6) this.currentStep++; },
+    prevStep() { if (this.currentStep > 1) this.currentStep--; },
+
+    // ── Sensitivity chart helper ────────────────
+    // Map a y-value (0-yMax) to an SVG y-pixel within the chart area.
+    sensChartPadYpx(val) {
+      const yMax = this.sensYMax;
+      return this.sensChartPad + this.sensChartH - (val / yMax) * this.sensChartH;
+    },
+
+    // Compute the selected y-axis value from a data object (greedyData or altData).
+    sensYForDataPoint(data) {
+      if (!data) return null;
+      const yGroup = this.sens.yGroup;
+      const yMetric = this.sens.yMetric;
+      let m, d;
+      if (yGroup === '_overall') {
+        m = Object.values(data.matchedByType || {}).reduce((a, b) => a + b, 0);
+        d = Object.values(data.droppedByType || {}).reduce((a, b) => a + b, 0);
+      } else if (data.matchedByType && yGroup in data.matchedByType) {
+        // blood type
+        m = data.matchedByType[yGroup] || 0;
+        d = data.droppedByType[yGroup] || 0;
+      } else {
+        // pair type
+        m = (data.matchedByPair || {})[yGroup] || 0;
+        d = (data.droppedByPair || {})[yGroup] || 0;
+      }
+      if (m + d === 0) return null;
+      return yMetric === 'dep' ? 100 * d / (m + d) : 100 * m / (m + d);
+    },
+
+    // ── Match generation (mirrors worker logic, used for UI display) ──
+    permsOf(arr) {
+      if (arr.length <= 1) return [arr.slice()];
+      const out = [];
+      for (let i = 0; i < arr.length; i++) {
+        const rest = arr.slice(0, i).concat(arr.slice(i + 1));
+        for (const p of this.permsOf(rest)) out.push([arr[i], ...p]);
+      }
+      return out;
+    },
+    canFormCycleLocal(pairs, selfMatchEnabled) {
+      const U = this.settings.utilityMatrix;
+      const util = (p, d) => (U[p] && U[p][d] != null) ? U[p][d] : 0;
+      const n = pairs.length;
+      if (n === 0) return false;
+      if (n === 1) {
+        const [p, d] = pairs[0].split('_');
+        return util(p, d) > 0 && !!(selfMatchEnabled && selfMatchEnabled[pairs[0]]);
+      }
+      const rest = pairs.slice(1);
+      for (const perm of this.permsOf(rest)) {
+        const seq = [pairs[0], ...perm];
+        let ok = true;
+        for (let i = 0; i < n; i++) {
+          const [, di] = seq[i].split('_');
+          const [pj] = seq[(i + 1) % n].split('_');
+          if (util(pj, di) <= 0) { ok = false; break; }
+        }
+        if (ok) return true;
+      }
+      return false;
+    },
+    canBeFullyCoveredLocal(pairs, selfMatchEnabled) {
+      if (pairs.length === 0) return true;
+      const n = pairs.length;
+      for (let mask = 1; mask <= (1 << n) - 1; mask++) {
+        const subset = [], remaining = [];
+        for (let i = 0; i < n; i++) ((mask >> i) & 1 ? subset : remaining).push(pairs[i]);
+        if (this.canFormCycleLocal(subset, selfMatchEnabled) &&
+            this.canBeFullyCoveredLocal(remaining, selfMatchEnabled)) return true;
+      }
+      return false;
+    },
+    isDominatedLocal(cycle, selfMatchEnabled) {
+      const pairs = cycle.pairs;
+      const n = pairs.length;
+      for (let mask = 1; mask < (1 << n) - 1; mask++) {
+        const subset = [], remaining = [];
+        for (let i = 0; i < n; i++) ((mask >> i) & 1 ? subset : remaining).push(pairs[i]);
+        if (this.canFormCycleLocal(subset, selfMatchEnabled) &&
+            this.canBeFullyCoveredLocal(remaining, selfMatchEnabled)) return true;
+      }
+      return false;
+    },
+    cycleBadgeClass(cycleType) {
+      if (cycleType === '2-way') return 'badge-2way';
+      if (cycleType === '3-way') return 'badge-3way';
+      if (cycleType === '4-way') return 'badge-4way';
+      if (cycleType === '5-way') return 'badge-5way';
+      return 'badge-2way';
+    },
+    computeMatchesLocal(types, U, maxK, selfMatchEnabled) {
+      maxK = Math.min(maxK || 3, 4); // cap at 4: no non-dominated 5-cycles exist
+      const sme = selfMatchEnabled || {};
+      const util = (p, d) => (U[p] && U[p][d] != null) ? U[p][d] : 0;
+      const matches = [];
+      const pairKeys = [];
+      for (const p of types) for (const d of types) if (p !== d) pairKeys.push(p + '_' + d);
+      const nk = pairKeys.length;
+
+      // Helper: build a cycle object from an ordered sequence of pair-keys
+      const makeCycle = (seq) => {
+        const n = seq.length;
+        const patUtil = {};
+        let total = 0;
+        for (let x = 0; x < n; x++) {
+          const [, dx] = seq[x].split('_');
+          const [py] = seq[(x + 1) % n].split('_');
+          const u = util(py, dx);
+          if (u <= 0) return null;
+          patUtil[seq[(x + 1) % n]] = u;
+          total += u;
+        }
+        const nWay = n + '-way';
+        return { label: seq.join('+'), pairs: seq.slice(), patUtil, cycleType: nWay, avgUtil: total / n };
+      };
+
+      // 2-way cycles
+      for (let i = 0; i < nk; i++) {
+        for (let j = i + 1; j < nk; j++) {
+          const k1 = pairKeys[i], k2 = pairKeys[j];
+          const [p1, d1] = k1.split('_'), [p2, d2] = k2.split('_');
+          const u1 = util(p1, d2), u2 = util(p2, d1);
+          if (u1 > 0 && u2 > 0)
+            matches.push({ label: `${k1}+${k2}`, pairs: [k1, k2],
+              patUtil: { [k1]: u1, [k2]: u2 }, cycleType: '2-way', avgUtil: (u1 + u2) / 2 });
+        }
+      }
+
+      // 3-way cycles
+      if (maxK >= 3) {
+        for (let i = 0; i < nk; i++) {
+          for (let j = i + 1; j < nk; j++) {
+            for (let k = j + 1; k < nk; k++) {
+              const ki = pairKeys[i], kj = pairKeys[j], kk = pairKeys[k];
+              const [pi, di] = ki.split('_'), [pj, dj] = kj.split('_'), [pk, dk] = kk.split('_');
+              const a1 = util(pj, di), b1 = util(pk, dj), c1 = util(pi, dk);
+              if (a1 > 0 && b1 > 0 && c1 > 0)
+                matches.push({ label: `${ki}+${kj}+${kk}`, pairs: [ki, kj, kk],
+                  patUtil: { [ki]: c1, [kj]: a1, [kk]: b1 }, cycleType: '3-way', avgUtil: (c1 + a1 + b1) / 3 });
+              const a2 = util(pk, di), b2 = util(pj, dk), c2 = util(pi, dj);
+              if (a2 > 0 && b2 > 0 && c2 > 0)
+                matches.push({ label: `${ki}+${kk}+${kj}`, pairs: [ki, kk, kj],
+                  patUtil: { [ki]: c2, [kk]: a2, [kj]: b2 }, cycleType: '3-way', avgUtil: (c2 + a2 + b2) / 3 });
+            }
+          }
+        }
+      }
+
+      // 4-way cycles: fix pairKeys[i], permute rest
+      if (maxK >= 4) {
+        for (let i = 0; i < nk; i++) {
+          for (let j = i + 1; j < nk; j++) {
+            for (let k = j + 1; k < nk; k++) {
+              for (let l = k + 1; l < nk; l++) {
+                const rest = [pairKeys[j], pairKeys[k], pairKeys[l]];
+                for (const perm of this.permsOf(rest)) {
+                  const c = makeCycle([pairKeys[i], ...perm]);
+                  if (c) matches.push(c);
+                }
+              }
+            }
+          }
+        }
+      }
+
+
+      // Filter dominated cycles
+      const nonDominated = matches.filter(m => !this.isDominatedLocal(m, sme));
+      nonDominated.sort((a, b) => b.avgUtil - a.avgUtil);
+      return nonDominated;
+    },
+
+    // ── Types ──────────────────────────────────
+    toggleType(t) {
+      if (this.settings.types.includes(t)) {
+        if (this.settings.types.length <= 2) { this.typeError = 'At least 2 types must be active.'; return; }
+        this.typeError = '';
+        const idx = this.settings.types.indexOf(t);
+        this.settings.types.splice(idx, 1);
+        this.onTypeRemoved(t);
+      } else {
+        this.typeError = '';
+        this.settings.types.push(t);
+        this.onTypeAdded(t);
+      }
+      this.recomputeArrivalRates(this.settings.totalArrivals);
+    },
+
+    // ── Matrix updates on type changes ─────────
+    onTypeAdded(t) {
+      const types = this.settings.types;
+      // Initialize utility row
+      if (!this.settings.utilityMatrix[t]) this.settings.utilityMatrix[t] = {};
+      for (const other of types) {
+        const k1 = `${t}_${other}`, k2 = `${other}_${t}`;
+        if (other === t) {
+          this.settings.utilityMatrix[t][t] = DEFAULT_UTILITY[t]?.[t] ?? 1;
+        } else {
+          // Always restore to ABO defaults (do not remember old values)
+          this.settings.utilityMatrix[t][other] = DEFAULT_UTILITY[t]?.[other] ?? 0;
+          if (!this.settings.utilityMatrix[other]) this.settings.utilityMatrix[other] = {};
+          this.settings.utilityMatrix[other][t] = DEFAULT_UTILITY[other]?.[t] ?? 0;
+
+          if (!(k1 in this.settings.kPairCycles)) { /* per-cycle, no per-pair default needed */ }
+          if (!(k2 in this.settings.kPairCycles)) { /* per-cycle, no per-pair default needed */ }
+
+          const u1 = DEFAULT_UTILITY[t]?.[other] ?? 0;
+          const u2 = DEFAULT_UTILITY[other]?.[t] ?? 0;
+          if (!(k1 in this.settings.selfMatchEnabled)) this.settings.selfMatchEnabled[k1] = u1 > 0;
+          if (!(k2 in this.settings.selfMatchEnabled)) this.settings.selfMatchEnabled[k2] = u2 > 0;
+          if (!(k1 in this.settings.kSelf)) this.settings.kSelf[k1] = 1;
+          if (!(k2 in this.settings.kSelf)) this.settings.kSelf[k2] = 1;
+        }
+      }
+      if (!(t in this.settings.departureProbs)) this.settings.departureProbs[t] = 0.2;
+      if (!(t in this.settings.departurePenalties)) this.settings.departurePenalties[t] = 1.0;
+    },
+    onTypeRemoved(removedType) {
+      const types = this.settings.types;
+      // Remove rows/columns involving the removed type
+      for (const other of types) {
+        delete this.settings.arrivalRates[`${removedType}_${other}`];
+        delete this.settings.arrivalRates[`${other}_${removedType}`];
+        delete this.settings.selfMatchEnabled[`${removedType}_${other}`];
+        delete this.settings.selfMatchEnabled[`${other}_${removedType}`];
+        delete this.settings.kSelf[`${removedType}_${other}`];
+        delete this.settings.kSelf[`${other}_${removedType}`];
+        if (this.settings.utilityMatrix[other])
+          delete this.settings.utilityMatrix[other][removedType];
+      }
+      delete this.settings.arrivalRates[`${removedType}_${removedType}`];
+      delete this.settings.utilityMatrix[removedType];
+      delete this.settings.departureProbs[removedType];
+      delete this.settings.departurePenalties[removedType];
+      // Remove any kPairCycles entries involving cycles that are now invalid
+      // (cycles are keyed by label like "A_O+O_B+B_A"; check each pair component)
+      for (const label of Object.keys(this.settings.kPairCycles)) {
+        const involved = label.split('+').some(pk => {
+          const [p, d] = pk.split('_');
+          return p === removedType || d === removedType;
+        });
+        if (involved) delete this.settings.kPairCycles[label];
+      }
+    },
+
+    isDefaultBloodTypes(types) {
+      return types.length === 4 && BLOOD_TYPES.every(t => types.includes(t));
+    },
+
+    // ── Arrival rate helpers ────────────────────
+    computeActiveWeightsSum(types) {
+      let sum = 0;
+      for (const p of types)
+        for (const d of types)
+          if (p !== d) sum += DEFAULT_ARRIVAL_WEIGHTS[`${p}_${d}`] || 0;
+      return sum;
+    },
+    recomputeArrivalRates(total) {
+      const types = this.settings.types;
+      const sum = this.computeActiveWeightsSum(types);
+      const ar = {};
+      for (const p of types)
+        for (const d of types) {
+          const key = `${p}_${d}`;
+          ar[key] = (p === d) ? 0 : (sum > 0 ? (total * (DEFAULT_ARRIVAL_WEIGHTS[key] || 0)) / sum : 0);
+        }
+      this.settings.arrivalRates = ar;
+    },
+    onTotalArrivalsChange() {
+      this.recomputeArrivalRates(this.settings.totalArrivals || 200);
+    },
+    onArrivalRateInput(key, val) {
+      this.settings.arrivalRates[key] = parseFloat(val) || 0;
+      // Update total to reflect new sum (do not rescale other cells)
+      let sum = 0;
+      for (const [k, rate] of Object.entries(this.settings.arrivalRates)) {
+        const [p, d] = k.split('_');
+        if (p !== d) sum += rate || 0;
+      }
+      this.settings.totalArrivals = Math.round(sum * 1000) / 1000;
+    },
+
+    // ── Utility matrix helpers ──────────────────
+    getUtil(patient, donor) {
+      return (this.settings.utilityMatrix[patient] || {})[donor] ?? 0;
+    },
+    setUtil(patient, donor, val) {
+      if (!this.settings.utilityMatrix[patient]) this.settings.utilityMatrix[patient] = {};
+      const v = parseFloat(val);
+      this.settings.utilityMatrix[patient][donor] = isNaN(v) ? 0 : Math.min(1, Math.max(0, v));
+    },
+    utilCellClass(patient, donor) {
+      const v = this.getUtil(patient, donor);
+      if (v === 0) return 'util-0';
+      if (v < 0.4) return 'util-low';
+      if (v < 0.8) return 'util-mid';
+      return 'util-high';
+    },
+
+    // ── k_pair helpers ─────────────────────────
+    setKPairCycle(cycleLabel, pairKey, val) {
+      if (!this.settings.kPairCycles[cycleLabel]) {
+        this.settings.kPairCycles[cycleLabel] = {};
+      }
+      this.settings.kPairCycles[cycleLabel][pairKey] = parseInt(val) || 0;
+    },
+    setAllKSelf(k) {
+      const val = parseInt(k) || 0;
+      for (const pk of this.kSelfPairs) this.settings.kSelf[pk.key] = val;
+    },
+    applyBulkKPair() {
+      const pairKey = this.bulkKPairType;
+      if (!pairKey) return;
+      const val = parseInt(this.bulkKPairValue, 10) || 0;
+      for (const m of this.validMatches) {
+        if (m.pairs.includes(pairKey)) {
+          if (!this.settings.kPairCycles[m.label]) this.settings.kPairCycles[m.label] = {};
+          this.settings.kPairCycles[m.label][pairKey] = val;
+        }
+      }
+    },
+    resetAllKPair() {
+      this.settings.kPairCycles = {};
+    },
+    downloadResultsExcel() {
+      const done = this.results.filter(r => r.status === 'done');
+      if (!done.length || !this.tableColumns.length) return;
+
+      const wb = XLSX.utils.book_new();
+
+      // Helper: build a results sheet for a given set of columns
+      const buildResultsSheet = (cols) => {
+        const rows = [];
+        const header = ['Rep', 'Status'];
+        for (const col of cols) header.push('Greedy ' + col.header);
+        for (const col of cols) header.push('Alt ' + col.header);
+        rows.push(header);
+        if (this.avgRow) {
+          const r = ['Avg', done.length + '/' + this.settings.numRepetitions + ' done'];
+          for (const col of cols) r.push(this.avgRow.greedy[col.groupKey]?.[col.stat] ?? '');
+          for (const col of cols) r.push(this.avgRow.alt[col.groupKey]?.[col.stat] ?? '');
+          rows.push(r);
+        }
+        for (const row of this.results) {
+          const r = [row.rep + 1, row.status === 'done' ? 'Done' : row.status];
+          for (const col of cols) r.push(row.status === 'done' ? this.cellValue(row.greedy, col) : '');
+          for (const col of cols) r.push(row.status === 'done' ? this.cellValue(row.alt, col) : '');
+          rows.push(r);
+        }
+        return XLSX.utils.aoa_to_sheet(rows);
+      };
+
+      // Helper: build columns for a specific group mode
+      const buildCols = (perPairMode) => {
+        const groups = [];
+        if (perPairMode) {
+          for (const pk of this.nonSamePairs)
+            groups.push({ key: pk.key, label: pk.key.replace('_', ' / '), isPair: true });
+        } else {
+          for (const t of this.settings.types)
+            groups.push({ key: t, label: t, isPair: false });
+          groups.push({ key: '_overall', label: 'Overall', isPair: false });
+        }
+        const cols = [];
+        const stats = [
+          { key: 'pct',    label: '% Matched'   },
+          { key: 'num',    label: '# Matched'   },
+          { key: 'pctDep', label: '% Departed'  },
+          { key: 'numDep', label: '# Departed'  },
+          { key: 'total',  label: '# Total'      },
+          { key: 'util',   label: 'Avg Utility'  },
+          { key: 'rem',    label: 'Avg Remaining'},
+        ];
+        for (const g of groups)
+          for (const s of stats)
+            cols.push({ groupKey: g.key, stat: s.key, header: g.label + ' ' + s.label, isPair: g.isPair });
+        return cols;
+      };
+
+      // ── Sheet 1: Results (patient types) ────────
+      const typeColumns = buildCols(false);
+      XLSX.utils.book_append_sheet(wb, buildResultsSheet(typeColumns), 'Results (Types)');
+
+      // ── Sheet 2: Results (patient-donor pair types) ─
+      const pairColumns = buildCols(true);
+      XLSX.utils.book_append_sheet(wb, buildResultsSheet(pairColumns), 'Results (Pairs)');
+
+      // ── Sheet 3: Difference ────────────────────
+      if (this.diffRow && this.diffTableColumns.length) {
+        const diffRows = [];
+        const diffHeader = ['Row'];
+        for (const col of this.diffTableColumns) diffHeader.push(col.header);
+        diffRows.push(diffHeader);
+        const avgRow = ['Avg diff'];
+        for (const col of this.diffTableColumns) avgRow.push(this.diffRow.avg[col.groupKey]?.[col.stat] ?? '');
+        diffRows.push(avgRow);
+        const stdRow = ['Std dev'];
+        for (const col of this.diffTableColumns) stdRow.push(this.diffRow.std[col.groupKey]?.[col.stat] ?? '');
+        diffRows.push(stdRow);
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(diffRows), 'Difference (Types)');
+      }
+
+      // ── Sheet 4: Difference (pairs) ─────────────
+      if (this.diffRow) {
+        const pairDiffCols = buildCols(true);
+        if (pairDiffCols.length) {
+          const diffRows = [];
+          const diffHeader = ['Row'];
+          for (const col of pairDiffCols) diffHeader.push(col.header);
+          diffRows.push(diffHeader);
+          // We need to recompute avg/std for pair types
+          const doneResults = this.results.filter(r => r.status === 'done');
+          const diffs = doneResults.map(r => {
+            const obj = {};
+            for (const col of pairDiffCols) {
+              const gv = parseFloat(this.cellValue(r.greedy, col));
+              const av = parseFloat(this.cellValue(r.alt,    col));
+              obj[col.groupKey + '_' + col.stat] = (!isNaN(gv) && !isNaN(av)) ? av - gv : null;
+            }
+            return obj;
+          });
+          const avgRow = ['Avg diff'];
+          const stdRow = ['Std dev'];
+          for (const col of pairDiffCols) {
+            const key = col.groupKey + '_' + col.stat;
+            const vals = diffs.map(d => d[key]).filter(v => v !== null);
+            const avg = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+            const std = vals.length > 1
+              ? Math.sqrt(vals.reduce((s, v) => s + (v - avg) ** 2, 0) / (vals.length - 1))
+              : null;
+            avgRow.push(avg !== null ? avg.toFixed(4) : '');
+            stdRow.push(std !== null ? std.toFixed(4) : '');
+          }
+          diffRows.push(avgRow);
+          diffRows.push(stdRow);
+          XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(diffRows), 'Difference (Pairs)');
+        }
+      }
+
+      const ts = new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-');
+      XLSX.writeFile(wb, 'simulation-results-' + ts + '.xlsx');
+    },
+    toggleGroupVisibility(key) {
+      const idx = this.hiddenGroups.indexOf(key);
+      if (idx >= 0) this.hiddenGroups.splice(idx, 1);
+      else this.hiddenGroups.push(key);
+    },
+    toggleDiffGroupVisibility(key) {
+      const idx = this.diffHiddenGroups.indexOf(key);
+      if (idx >= 0) this.diffHiddenGroups.splice(idx, 1);
+      else this.diffHiddenGroups.push(key);
+    },
+
+    // ── Simulation control ─────────────────────
+    startSim() {
+      if (this.isRunning) return;
+      this.isRunning = true;
+      this.currentRep = 0;
+
+      // Pre-populate result rows as pending
+      this.results = Array.from({ length: this.settings.numRepetitions }, (_, i) => ({
+        rep: i, status: 'pending', progress: 0, greedy: null, alt: null
+      }));
+      this.results[0].status = 'running';
+
+      // Terminate any previous worker
+      if (this.worker) this.worker.terminate();
+      this.worker = this.createWorker();
+
+      this.worker.onmessage = (e) => {
+        const msg = e.data;
+        if (msg.type === 'progress') {
+          const row = this.results[msg.rep];
+          if (row) {
+            row.status = 'running';
+            row.progress = (msg.round / msg.totalRounds) * 100;
+          }
+          this.currentRep = msg.rep;
+        } else if (msg.type === 'result') {
+          const row = this.results[msg.rep];
+          if (row) { row.greedy = msg.greedy; row.alt = msg.alt; row.status = 'done'; row.progress = 100; }
+          // Mark next row as running
+          const next = this.results[msg.rep + 1];
+          if (next) next.status = 'running';
+        } else if (msg.type === 'complete') {
+          this.isRunning = false;
+        } else if (msg.type === 'error') {
+          console.error('Worker error:', msg.message);
+          this.isRunning = false;
+        }
+      };
+
+      this.worker.onerror = (e) => {
+        console.error('Worker uncaught error:', e);
+        this.isRunning = false;
+      };
+
+      this.worker.postMessage({ type: 'start', settings: this.exportSettings() });
+    },
+
+    stopSim() {
+      if (this.worker) { this.worker.postMessage({ type: 'stop' }); }
+      this.isRunning = false;
+    },
+
+    resetSim() {
+      if (this.worker) { this.worker.terminate(); this.worker = null; }
+      this.isRunning = false;
+      this.results = [];
+      this.currentRep = -1;
+    },
+
+    createWorker() {
+      const blob = new Blob([WORKER_SRC], { type: 'application/javascript' });
+      const url = URL.createObjectURL(blob);
+      const w = new Worker(url);
+      URL.revokeObjectURL(url);
+      return w;
+    },
+
+    // ── Sensitivity analysis ────────────────────
+    goToSensitivity() {
+      this.currentStep = 7;
+    },
+
+    startSensitivity() {
+      if (this.sens.running) return;
+      if (this.sens.sweepMode === 'single' && (!this.sens.sweepSelfKey || !this.kSelfPairs.length)) return;
+
+      this.sens.running = true;
+      this.sens.results = [];
+      this.sens.progress = 0;
+      this.sens.sliderIdx = 0;
+
+      if (this.sens.worker) this.sens.worker.terminate();
+      this.sens.worker = this.createWorker();
+
+      const base = this.exportSettings();
+      // Base kSelf values (used for single-mode override base and all-mode key set)
+      const sweepKSelfBase = { ...this.settings.kSelf };
+
+      const sensSettings = {
+        ...base,
+        numRepetitions: this.sens.numReps !== null ? this.sens.numReps : base.numRepetitions,
+        matchingMode: this.sens.matchingMode || 'greedy',
+        seed: this.sens.seed,
+        sweepMode: this.sens.sweepMode,
+        sweepSelfKey: this.sens.sweepSelfKey,
+        sweepMax: this.sens.maxVal,
+        sweepStep: this.sens.step,
+        sweepKSelfBase,
+      };
+
+      this.sens.worker.onmessage = (e) => {
+        const msg = e.data;
+        if (msg.type === 'sensitivity_result') {
+          this.sens.results.push({
+            sweepValue: msg.sweepValue,
+            greedyData: msg.greedyData,
+            altData: msg.altData,
+          });
+          this.sens.progress = ((msg.sweepIndex + 1) / msg.totalSweepValues) * 100;
+          this.sens.sliderIdx = this.sens.results.length - 1;
+        } else if (msg.type === 'sensitivity_complete') {
+          this.sens.running = false;
+          this.sens.progress = 100;
+        } else if (msg.type === 'error') {
+          console.error('Sensitivity worker error:', msg.message);
+          this.sens.running = false;
+        }
+      };
+      this.sens.worker.onerror = (e) => {
+        console.error('Sensitivity worker uncaught error:', e);
+        this.sens.running = false;
+      };
+
+      this.sens.worker.postMessage({ type: 'sensitivity_start', settings: sensSettings });
+    },
+
+    stopSensitivity() {
+      if (this.sens.worker) this.sens.worker.postMessage({ type: 'stop' });
+      this.sens.running = false;
+    },
+
+    resetSensitivity() {
+      if (this.sens.worker) { this.sens.worker.terminate(); this.sens.worker = null; }
+      this.sens.running = false;
+      this.sens.results = [];
+      this.sens.progress = 0;
+      this.sens.sliderIdx = 0;
+    },
+
+    // Returns a plain serializable copy of settings for the worker
+    exportSettings() {
+      const s = this.settings;
+      return {
+        types: [...s.types],
+        totalArrivals: s.totalArrivals,
+        arrivalRates: { ...s.arrivalRates },
+        utilityMatrix: Object.fromEntries(
+          Object.entries(s.utilityMatrix).map(([k, v]) => [k, { ...v }])
+        ),
+        departureProbs: { ...s.departureProbs },
+        departurePenalties: { ...s.departurePenalties },
+        warmupRounds: s.warmupRounds,
+        simRounds: s.simRounds,
+        numRepetitions: s.numRepetitions,
+        // Only pass k_pair values when the feature is enabled
+        kPairCycles: s.kPairEnabled ? this._cloneKPairCycles(s.kPairCycles) : {},
+        selfMatchEnabled: { ...s.selfMatchEnabled },
+        kSelf: { ...s.kSelf },
+        maxCycleLength: Math.min(s.maxCycleLength ?? 3, 4),
+        seed: s.rngSeed,
+        matchingMode: s.matchingMode || 'greedy',
+      };
+    },
+
+    // ── Results formatting ─────────────────────
+    cellValue(stats, col) {
+      if (!stats) return '—';
+      const key = col.groupKey;
+      const simRounds = this.settings.simRounds;
+      let m, d, u, r, arrived;
+      if (key === '_overall') {
+        m       = Object.values(stats.matchedCounts   || {}).reduce((a, b) => a + b, 0);
+        d       = Object.values(stats.droppedCounts   || {}).reduce((a, b) => a + b, 0);
+        u       = Object.values(stats.matchedUtilities|| {}).reduce((a, b) => a + b, 0);
+        r       = Object.values(stats.remainingCountsType || {}).reduce((a, b) => a + b, 0);
+        arrived = Object.values(stats.arrivedCounts   || {}).reduce((a, b) => a + b, 0);
+      } else if (col.isPair) {
+        m       = stats.matchedCountsPair?.[key]    || 0;
+        d       = stats.droppedCountsPair?.[key]    || 0;
+        u       = stats.matchedUtilitiesPair?.[key] || 0;
+        r       = stats.remainingCountsPair?.[key]  || 0;
+        arrived = stats.arrivedCountsPair?.[key]    || 0;
+      } else {
+        m       = stats.matchedCounts?.[key]       || 0;
+        d       = stats.droppedCounts?.[key]       || 0;
+        u       = stats.matchedUtilities?.[key]    || 0;
+        r       = stats.remainingCountsType?.[key] || 0;
+        arrived = stats.arrivedCounts?.[key]       || 0;
+      }
+      switch (col.stat) {
+        case 'pct':    return (m + d > 0) ? (100 * m / (m + d)).toFixed(1) + '%' : '—';
+        case 'num':    return m.toString();
+        case 'pctDep': return (m + d > 0) ? (100 * d / (m + d)).toFixed(1) + '%' : '—';
+        case 'numDep': return d.toString();
+        case 'total':  return arrived.toString();
+        case 'util':   return m > 0 ? (u / m).toFixed(3) : '—';
+        case 'rem':    return simRounds > 0 ? (r / simRounds).toFixed(1) : '—';
+      }
+      return '—';
+    },
+    fmtPct(statsObj, type) {
+      if (!statsObj) return '—';
+      const m = statsObj.matchedCounts[type] || 0;
+      const d = statsObj.droppedCounts[type] || 0;
+      if (m + d === 0) return '—';
+      return (100 * m / (m + d)).toFixed(1) + '%';
+    },
+    fmtUtil(statsObj, type) {
+      if (!statsObj) return '—';
+      const m = statsObj.matchedCounts[type] || 0;
+      const u = statsObj.matchedUtilities[type] || 0;
+      if (m === 0) return '—';
+      return (u / m).toFixed(3);
+    },
+
+    // ── URL hash share ─────────────────────────
+    // Deep-copy a kPairCycles object (one level of nesting).
+    _cloneKPairCycles(cycles) {
+      return Object.fromEntries(
+        Object.entries(cycles || {}).map(([k, v]) => [k, { ...v }])
+      );
+    },
+    encodeSettings() {
+      // Include kPairEnabled, rngSeed, matchingMode in the URL hash
+      const s = this.exportSettings();
+      s.kPairCycles = this._cloneKPairCycles(this.settings.kPairCycles);
+      s.kPairEnabled = this.settings.kPairEnabled;
+      s.rngSeed = this.settings.rngSeed;
+      s.matchingMode = this.settings.matchingMode;
+      return btoa(unescape(encodeURIComponent(JSON.stringify(s))));
+    },
+    decodeSettings(hash) {
+      const s = JSON.parse(decodeURIComponent(escape(atob(hash))));
+      this.settings.types = s.types || [...BLOOD_TYPES];
+      this.settings.totalArrivals = s.totalArrivals ?? 200;
+      this.settings.arrivalRates = s.arrivalRates || {};
+      this.settings.utilityMatrix = s.utilityMatrix || {};
+      this.settings.departureProbs = s.departureProbs || {};
+      this.settings.departurePenalties = s.departurePenalties || {};
+      this.settings.warmupRounds = s.warmupRounds ?? 20;
+      this.settings.simRounds = s.simRounds ?? 100;
+      this.settings.numRepetitions = s.numRepetitions ?? 20;
+      this.settings.kPairCycles = s.kPairCycles || {};
+      // Auto-enable k_pair when a shared URL already contains non-trivial thresholds
+      const hasKPair = Object.values(s.kPairCycles || {}).some(
+        v => Object.values(v || {}).some(n => n > 0)
+      );
+      this.settings.kPairEnabled = s.kPairEnabled ?? hasKPair;
+      this.settings.selfMatchEnabled = s.selfMatchEnabled || {};
+      this.settings.kSelf = s.kSelf || {};
+      this.settings.maxCycleLength = Math.min(s.maxCycleLength ?? 3, 4);
+      this.settings.rngSeed = s.rngSeed ?? s.seed ?? null;
+      this.settings.matchingMode = s.matchingMode || 'greedy';
+    },
+    openShare() {
+      this.copied = false;
+      this.showShareModal = true;
+    },
+    copyUrl() {
+      const url = this.shareUrl;
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText(url).then(() => { this.copied = true; });
+      } else {
+        // Fallback
+        const inp = this.$refs.shareUrlInput;
+        if (inp) { inp.select(); document.execCommand('copy'); this.copied = true; }
+      }
+    },
+
+    // ── Initialization ─────────────────────────
+    initDefaults() {
+      const types = [...BLOOD_TYPES];
+      this.settings.types = types;
+      this.settings.totalArrivals = 200;
+      this.settings.maxCycleLength = 3;
+
+      const sumWeights = this.computeActiveWeightsSum(types);
+      const ar = {}, um = {}, dp = {}, dpen = {}, sme = {}, ks = {};
+      for (const p of types) {
+        um[p] = {};
+        dp[p] = 0.2;
+        dpen[p] = 1.0;
+        for (const d of types) {
+          const key = `${p}_${d}`;
+          if (p === d) {
+            ar[key] = 0;
+            um[p][d] = DEFAULT_UTILITY[p][d];
+          } else {
+            ar[key] = sumWeights > 0 ? (this.settings.totalArrivals * (DEFAULT_ARRIVAL_WEIGHTS[key] || 0)) / sumWeights : 0;
+            um[p][d] = DEFAULT_UTILITY[p][d] ?? 0;
+            sme[key] = (DEFAULT_UTILITY[p][d] ?? 0) > 0;
+            ks[key] = 1;
+          }
+        }
+      }
+      this.settings.arrivalRates = ar;
+      this.settings.utilityMatrix = um;
+      this.settings.departureProbs = dp;
+      this.settings.departurePenalties = dpen;
+      this.settings.kPairCycles = {};
+      this.settings.selfMatchEnabled = sme;
+      this.settings.kSelf = ks;
+    },
+  },
+
+  mounted() {
+    const hash = window.location.hash;
+    if (hash && hash.length > 1) {
+      try {
+        this.decodeSettings(hash.substring(1));
+      } catch (e) {
+        console.warn('Failed to load settings from URL hash, using defaults.', e);
+        this.initDefaults();
+      }
+    } else {
+      this.initDefaults();
+    }
+  }
+}).mount('#app');
+</script>
+</body>
+</html>
