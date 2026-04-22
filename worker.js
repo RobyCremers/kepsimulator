@@ -1,5 +1,33 @@
 'use strict';
 
+// ─────────────────────────────────────────────────────────────────────────────
+// HiGHS LP/MIP solver — loaded lazily from CDN.
+//
+// The worker runs from a Blob URL, so we must work around two constraints:
+//  1. CommonJS: create a fake `module` object so the UMD guard inside the
+//     bundle sets module.exports, giving us the factory function.
+//  2. Relative WASM path: pass `locateFile` so Emscripten resolves the WASM
+//     against the CDN instead of the null Blob origin.
+//
+// If anything fails (CDN unavailable, WASM blocked, etc.) hiSolver stays null
+// and the built-in branch-and-bound is used transparently as a fallback.
+// ─────────────────────────────────────────────────────────────────────────────
+const HI_CDN = 'https://cdn.jsdelivr.net/npm/highs@1.8.0/build/';
+let hiSolver = null;
+const hiReadyPromise = (async () => {
+  try {
+    self.module = { exports: {} };
+    importScripts(HI_CDN + 'highs.js');
+    const HiGHSFactory = self.module.exports;
+    delete self.module;
+    if (typeof HiGHSFactory === 'function') {
+      hiSolver = await HiGHSFactory({ locateFile: f => HI_CDN + f });
+    }
+  } catch (_) {
+    hiSolver = null;
+  }
+})();
+
 // Mulberry32 — fast, high-quality 32-bit PRNG
 function mulberry32(seed) {
   return function () {
@@ -172,7 +200,7 @@ function generateMatches(types, utilityMatrix, maxK, selfMatchEnabled) {
       pus.push(u);
       total += u;
     }
-    return { pairs: seq.slice(), patUtil, avgUtil: total / n };
+    return { label: seq.join('+'), pairs: seq.slice(), patUtil, avgUtil: total / n };
   }
 
   // 2-way cycles: deduplicated by requiring index i < j
@@ -182,7 +210,7 @@ function generateMatches(types, utilityMatrix, maxK, selfMatchEnabled) {
       const [p1, d1] = k1.split('_'), [p2, d2] = k2.split('_');
       const u1 = util(p1, d2), u2 = util(p2, d1);
       if (u1 > 0 && u2 > 0) {
-        matches.push({ pairs: [k1, k2], patUtil: { [k1]: u1, [k2]: u2 }, avgUtil: (u1 + u2) / 2 });
+        matches.push({ label: k1 + '+' + k2, pairs: [k1, k2], patUtil: { [k1]: u1, [k2]: u2 }, avgUtil: (u1 + u2) / 2 });
       }
     }
   }
@@ -198,12 +226,12 @@ function generateMatches(types, utilityMatrix, maxK, selfMatchEnabled) {
           // Direction 1: ki → kj → kk → ki
           const a1 = util(pj, di), b1 = util(pk, dj), c1 = util(pi, dk);
           if (a1 > 0 && b1 > 0 && c1 > 0)
-            matches.push({ pairs: [ki, kj, kk], patUtil: { [ki]: c1, [kj]: a1, [kk]: b1 }, avgUtil: (c1 + a1 + b1) / 3 });
+            matches.push({ label: ki + '+' + kj + '+' + kk, pairs: [ki, kj, kk], patUtil: { [ki]: c1, [kj]: a1, [kk]: b1 }, avgUtil: (c1 + a1 + b1) / 3 });
 
           // Direction 2: ki → kk → kj → ki
           const a2 = util(pk, di), b2 = util(pj, dk), c2 = util(pi, dj);
           if (a2 > 0 && b2 > 0 && c2 > 0)
-            matches.push({ pairs: [ki, kk, kj], patUtil: { [ki]: c2, [kk]: a2, [kj]: b2 }, avgUtil: (c2 + a2 + b2) / 3 });
+            matches.push({ label: ki + '+' + kk + '+' + kj, pairs: [ki, kk, kj], patUtil: { [ki]: c2, [kk]: a2, [kj]: b2 }, avgUtil: (c2 + a2 + b2) / 3 });
         }
       }
     }
@@ -246,7 +274,7 @@ function performMatching(state, matches, types, kPairCycles) {
   types.forEach(t => { matchedCounts[t] = 0; matchedUtilities[t] = 0; });
 
   for (const m of matches) {
-    const label = m.pairs.join('+');
+    const label = m.label;
     const cycleKP = kPairCycles ? (kPairCycles[label] || null) : null;
     while (true) {
       let ok = true;
@@ -270,20 +298,209 @@ function performMatching(state, matches, types, kPairCycles) {
 }
 
 /**
- * ILP matching pass: branch-and-bound to find the integer solution that
- * maximises total transplants (sum of cycle-use-counts × cycle-sizes).
+ * Shared helper: threshold-adjusted maximum number of times cycle m can be
+ * used given the current remaining pair counts rem.
  *
- * Upper bound at each node = currentScore + sum_k remaining[k] for all pair
- * keys that appear in at least one cycle. This is valid because every
- * transplant consumes exactly one unit of each pair type in its cycle.
+ * kPairCycles[cycleLabel][key] is the minimum stock that must remain in the
+ * pool after all uses; the cycle may be used at most
+ *   floor(rem[key] − threshold)  for every key it touches.
+ */
+function maxUseForCycle(m, rem, kPairCycles) {
+  const cycleKP = kPairCycles ? (kPairCycles[m.label] || null) : null;
+  let mu = Infinity;
+  for (const key of m.pairs) {
+    const threshold = cycleKP ? (cycleKP[key] || 0) : 0;
+    mu = Math.min(mu, Math.max(0, (rem[key] || 0) - threshold));
+  }
+  return mu === Infinity ? 0 : Math.floor(mu);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Pure-JS LP relaxation solver — used inside the B&B and as a fast pre-check
+// before calling HiGHS.
+//
+// Idea 2: buildLPCache pre-computes the static constraint structure once per
+//   simulation run; only the RHS capacity values change each round.
+// Idea 1/4: solveLPRelaxation runs a dense full-tableau primal simplex that
+//   gives a tight upper bound at every B&B node.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Pre-compute the static LP constraint structure for the matching ILP.
+ * Called once after generateMatches; the structure is independent of pool
+ * state and never changes during a simulation run.
  *
- * We initialise bestScore with the greedy solution so that most branches are
- * pruned immediately. A MAX_NODES safety cap ensures the function always
- * returns quickly (falling back to the greedy solution if the tree is large).
+ * Returns { matches, n, keys, keyIdx, Acols, coef, keyToCycles } where:
+ *   keys        – ordered list of pair keys appearing in ≥1 cycle
+ *   keyIdx      – Map: pairKey → constraint-row index
+ *   Acols       – Acols[j] = Int32Array of constraint-row indices for cycle j
+ *   coef        – coef[j] = objective coefficient (cycle length) for cycle j
+ *   keyToCycles – keyToCycles[i] = array of cycle indices that use key i
+ */
+function buildLPCache(matches) {
+  const n = matches.length;
+  const keySet = new Set();
+  for (const m of matches) for (const k of m.pairs) keySet.add(k);
+  const keys = [...keySet];
+  const keyIdx = new Map();
+  keys.forEach((k, i) => keyIdx.set(k, i));
+  const Acols = matches.map(m => new Int32Array(m.pairs.map(k => keyIdx.get(k))));
+  const coef  = matches.map(m => m.pairs.length);
+  // Transpose: for each key row, sorted list of cycle (column) indices
+  const keyToCycles = keys.map(() => []);
+  for (let j = 0; j < n; j++) for (const ri of Acols[j]) keyToCycles[ri].push(j);
+  return { matches, n, keys, keyIdx, Acols, coef, keyToCycles };
+}
+
+/**
+ * Solve the LP relaxation of the packing sub-problem for cycles startIdx…n-1.
+ *
+ *   max  Σ_{j≥startIdx} coef[j]·xj
+ *   s.t. Σ_{j≥startIdx : key_i ∈ cycle_j} xj ≤ rem[key_i]   ∀ i
+ *        xj ≤ ub_j   (only when kPairCycles provided and ub_j is tighter)
+ *        xj ≥ 0
+ *
+ * When kPairCycles is provided, an additional upper-bound row x_j ≤ ub_j is
+ * inserted for each variable whose maxUseForCycle bound is tighter than its
+ * raw capacity bound.  This makes the LP bound much tighter when k_pair > 0,
+ * dramatically reducing the B&B search tree.
+ *
+ * Uses a dense full-tableau primal simplex with Bland's entering rule (cycles
+ * cannot occur).  For ≤12 capacity rows and ≤50 variables this takes a few
+ * microseconds.  Returns the LP optimal value.
+ */
+function solveLPRelaxation(cache, rem, startIdx, kPairCycles) {
+  const { keys, Acols, coef, n, matches } = cache;
+  const nSub = n - startIdx;
+  if (nSub <= 0) return 0;
+  const m = keys.length;
+  // Early-exit: if no pair key has any stock, the LP value is trivially 0.
+  let hasCapacity = false;
+  for (let i = 0; i < m; i++) { if ((rem[keys[i]] || 0) > 0) { hasCapacity = true; break; } }
+  if (!hasCapacity) return 0;
+
+  // Compute per-variable upper bounds when kPairCycles is provided.
+  // Only add an explicit UB row when it is strictly tighter than capacity.
+  const ubRows = []; // { j (0-based sub-index), ub }
+  if (kPairCycles) {
+    for (let j = 0; j < nSub; j++) {
+      const ub = maxUseForCycle(matches[startIdx + j], rem, kPairCycles);
+      // Raw capacity bound for this variable: min over its rows of rem[key]
+      let rawCap = Infinity;
+      for (const ri of Acols[startIdx + j]) rawCap = Math.min(rawCap, Math.max(0, rem[keys[ri]] || 0));
+      if (rawCap === Infinity) rawCap = 0;
+      if (ub < rawCap) ubRows.push({ j, ub: Math.max(0, ub) });
+    }
+  }
+  const nUB = ubRows.length;
+  const totalRows = m + nUB; // capacity rows + UB rows
+
+  // Tableau: (totalRows+1) rows × (nSub + totalRows + 1) cols
+  // Cols 0…nSub-1: original vars; nSub…nSub+totalRows-1: slack vars; last: RHS
+  const cols = nSub + totalRows + 1;
+  const T = new Float64Array((totalRows + 1) * cols);
+
+  // Fill capacity rows (rows 0…m-1)
+  for (let j = 0; j < nSub; j++)
+    for (const ri of Acols[startIdx + j]) T[ri * cols + j] = 1;
+  for (let i = 0; i < m; i++) {
+    T[i * cols + (nSub + i)] = 1;                               // slack
+    T[i * cols + (nSub + totalRows)] = Math.max(0, rem[keys[i]] || 0); // RHS
+  }
+  // Fill upper-bound rows (rows m…m+nUB-1)
+  for (let k = 0; k < nUB; k++) {
+    const row = m + k;
+    const { j, ub } = ubRows[k];
+    T[row * cols + j] = 1;                  // x_j coefficient
+    T[row * cols + (nSub + row)] = 1;       // slack
+    T[row * cols + (nSub + totalRows)] = ub; // RHS
+  }
+  // Objective row: maximise c^T x by putting -c in the initial objective row.
+  // After pivoting, T[totalRows][RHS] accumulates the optimal max value directly.
+  for (let j = 0; j < nSub; j++) T[totalRows * cols + j] = -coef[startIdx + j];
+
+  // Primal simplex — Bland's entering rule prevents cycling.
+  const MAX_ITER = (totalRows + nSub) * (totalRows + nSub);
+  for (let iter = 0; iter < MAX_ITER; iter++) {
+    // Bland's rule: first variable with negative reduced cost
+    let e = -1;
+    for (let j = 0; j < nSub + totalRows; j++) {
+      if (T[totalRows * cols + j] < -1e-9) { e = j; break; }
+    }
+    if (e === -1) break; // optimal
+
+    // Minimum-ratio test
+    let r = -1, minRatio = Infinity;
+    for (let i = 0; i < totalRows; i++) {
+      if (T[i * cols + e] > 1e-9) {
+        const ratio = T[i * cols + (nSub + totalRows)] / T[i * cols + e];
+        if (ratio < minRatio - 1e-12) { minRatio = ratio; r = i; }
+      }
+    }
+    if (r === -1) break; // unbounded (cannot happen with bounded capacity)
+
+    // Pivot on (r, e)
+    const rowR = r * cols;
+    const pv = T[rowR + e];
+    for (let j = 0; j < cols; j++) T[rowR + j] /= pv;
+    for (let i = 0; i <= totalRows; i++) {
+      if (i === r) continue;
+      const fac = T[i * cols + e];
+      if (fac === 0) continue;
+      const rowI = i * cols;
+      for (let j = 0; j < cols; j++) T[rowI + j] -= fac * T[rowR + j];
+    }
+  }
+  // Objective row accumulates the optimal max value directly; return it.
+  return T[totalRows * cols + (nSub + totalRows)];
+}
+
+/**
+ * Apply a cycle-use vector bestX[] to state, building all matched-count and
+ * matched-utility accumulators.  Shared by both the B&B and HiGHS solvers to
+ * avoid duplicating the same block.
+ */
+function applyMatchingSolution(bestX, state, matches, types) {
+  const s = Object.assign({}, state);
+  const matchedCounts = {}, matchedUtilities = {}, matchUseCounts = {};
+  const matchedCountsPair = {}, matchedUtilitiesPair = {};
+  types.forEach(t => { matchedCounts[t] = 0; matchedUtilities[t] = 0; });
+  for (let i = 0; i < bestX.length; i++) {
+    const use = bestX[i];
+    if (use <= 0) continue;
+    const m = matches[i];
+    const label = m.label;
+    for (const key of m.pairs) {
+      s[key] = (s[key] || 0) - use;
+      const pt = key.split('_')[0];
+      matchedCounts[pt]  = (matchedCounts[pt]  || 0) + use;
+      matchedUtilities[pt] = (matchedUtilities[pt] || 0) + use * (m.patUtil[key] || 0);
+      matchedCountsPair[key]    = (matchedCountsPair[key]    || 0) + use;
+      matchedUtilitiesPair[key] = (matchedUtilitiesPair[key] || 0) + use * (m.patUtil[key] || 0);
+    }
+    matchUseCounts[label] = (matchUseCounts[label] || 0) + use;
+  }
+  return { newState: s, matchedCounts, matchedUtilities, matchUseCounts,
+           matchedCountsPair, matchedUtilitiesPair };
+}
+
+/**
+ * ILP matching pass — branch-and-bound fallback.
+ *
+ * Idea 4: the upper bound at each node is now the LP relaxation of the
+ *   remaining sub-problem, solved via solveLPRelaxation.  This is much
+ *   tighter than the previous sum-of-remainders bound and prunes the tree far
+ *   more aggressively.
+ *
+ * Ideas 5 & 6: before starting B&B, the LP relaxation is solved at the root.
+ *   If its value equals the greedy score (within 0.5, accounting for
+ *   integrality), the greedy solution is provably optimal and B&B is skipped
+ *   entirely.
  *
  * Respects kPairCycles thresholds exactly as performMatching does.
+ * lpCache may be null; it will be built on-the-fly if omitted.
  */
-function performMatchingILP(state, matches, types, kPairCycles) {
+function performMatchingILPBnB(state, matches, types, kPairCycles, lpCache) {
   const n = matches.length;
   if (!n) {
     const mc = {}, mu = {};
@@ -291,29 +508,14 @@ function performMatchingILP(state, matches, types, kPairCycles) {
     return { newState: Object.assign({}, state), matchedCounts: mc, matchedUtilities: mu,
              matchUseCounts: {}, matchedCountsPair: {}, matchedUtilitiesPair: {} };
   }
-
-  // Threshold-adjusted max times cycle m can be used given remaining counts
-  function maxUseForCycle(m, rem) {
-    const label = m.pairs.join('+');
-    const cycleKP = kPairCycles ? (kPairCycles[label] || null) : null;
-    let mu = Infinity;
-    for (const key of m.pairs) {
-      const threshold = cycleKP ? (cycleKP[key] || 0) : 0;
-      mu = Math.min(mu, Math.max(0, (rem[key] || 0) - threshold));
-    }
-    return mu === Infinity ? 0 : Math.floor(mu);
-  }
-
-  // Set of pair keys that appear in at least one cycle (for tight UB)
-  const activePairKeys = new Set();
-  for (const m of matches) for (const k of m.pairs) activePairKeys.add(k);
+  if (!lpCache) lpCache = buildLPCache(matches);
 
   // --- Greedy lower-bound initialisation ---
   const remGreedy = Object.assign({}, state);
   const greedyX = new Array(n).fill(0);
   let greedyScore = 0;
   for (let i = 0; i < n; i++) {
-    const use = maxUseForCycle(matches[i], remGreedy);
+    const use = maxUseForCycle(matches[i], remGreedy, kPairCycles);
     greedyX[i] = use;
     greedyScore += use * matches[i].pairs.length;
     for (const key of matches[i].pairs) remGreedy[key] = (remGreedy[key] || 0) - use;
@@ -322,56 +524,286 @@ function performMatchingILP(state, matches, types, kPairCycles) {
   let bestScore = greedyScore;
   let bestX = [...greedyX];
 
-  // --- Branch-and-bound ---
-  const x = new Array(n).fill(0);
-  const rem = Object.assign({}, state);
-  let nodes = 0;
-  const MAX_NODES = 100000;
+  // Ideas 5 & 6: LP bound at the root.
+  // Pass kPairCycles so the LP adds per-variable UB rows, giving a tight bound.
+  // If it equals the greedy score (within 0.5), greedy is certifiably optimal.
+  const rootLP = solveLPRelaxation(lpCache, state, 0, kPairCycles);
+  if (rootLP > bestScore + 0.5) {
+    // B&B with LP bounds at every node (Idea 4)
+    const x = new Array(n).fill(0);
+    const rem = Object.assign({}, state);
+    let nodes = 0;
+    const MAX_NODES = 100000;
 
-  function solve(idx, curScore) {
-    if (++nodes > MAX_NODES) return;
-    if (idx === n) {
-      if (curScore > bestScore) { bestScore = curScore; bestX = [...x]; }
-      return;
-    }
-    // Upper bound: curScore + sum of remaining capacity for active pair keys
-    let ub = curScore;
-    for (const k of activePairKeys) ub += rem[k] || 0;
-    if (ub <= bestScore) return; // prune
+    function solve(idx, curScore) {
+      if (++nodes > MAX_NODES) return;
+      if (idx === n) {
+        if (curScore > bestScore) { bestScore = curScore; bestX = [...x]; }
+        return;
+      }
+      // LP relaxation upper bound for the remaining sub-problem (Idea 4)
+      const ub = curScore + solveLPRelaxation(lpCache, rem, idx, kPairCycles);
+      if (ub <= bestScore + 0.5) return; // prune
 
-    const mu = maxUseForCycle(matches[idx], rem);
-    for (let use = mu; use >= 0; use--) {
-      if (nodes > MAX_NODES) return;
-      x[idx] = use;
-      for (const key of matches[idx].pairs) rem[key] = (rem[key] || 0) - use;
-      solve(idx + 1, curScore + use * matches[idx].pairs.length);
-      for (const key of matches[idx].pairs) rem[key] = (rem[key] || 0) + use;
+      const mu = maxUseForCycle(matches[idx], rem, kPairCycles);
+      for (let use = mu; use >= 0; use--) {
+        if (nodes > MAX_NODES) return;
+        x[idx] = use;
+        for (const key of matches[idx].pairs) rem[key] = (rem[key] || 0) - use;
+        solve(idx + 1, curScore + use * matches[idx].pairs.length);
+        for (const key of matches[idx].pairs) rem[key] = (rem[key] || 0) + use;
+      }
     }
+    solve(0, 0);
   }
 
-  solve(0, 0);
+  return applyMatchingSolution(bestX, state, matches, types);
+}
 
-  // Apply best solution
-  const s = Object.assign({}, state);
-  const matchedCounts = {}, matchedUtilities = {}, matchUseCounts = {};
-  const matchedCountsPair = {}, matchedUtilitiesPair = {};
-  types.forEach(t => { matchedCounts[t] = 0; matchedUtilities[t] = 0; });
+/**
+ * Build a CPLEX LP-format string for the matching ILP so that HiGHS can solve
+ * it exactly.
+ *
+ * Variables  x_fi  represent the number of times the fi-th feasible cycle is
+ * used.  Objective: maximise Σ cycle_length·x_fi.
+ * Constraints: for every pair key k, the sum of all uses of cycles that touch
+ * k must not exceed state[k] (raw available count).  Per-cycle upper bounds
+ * encode the threshold reserve requirement (kPairCycles).
+ *
+ * Uses the pre-computed keyToCycles from lpCache to avoid rebuilding the
+ * constraint map from scratch on every call (Idea 2).
+ *
+ * Returns { lp, feasibleIdx } where feasibleIdx[fi] indexes into matches[].
+ * Returns null when no cycle has a positive feasible use count.
+ */
+function buildMatchingLP(matches, state, kPairCycles, lpCache) {
+  const n = matches.length;
+
+  // Per-cycle upper bound on use count, given initial state
+  const ubs = matches.map(m => maxUseForCycle(m, state, kPairCycles));
+
+  // Only keep cycles that can be used at least once
+  const feasibleIdx = [];
+  for (let i = 0; i < n; i++) { if (ubs[i] > 0) feasibleIdx.push(i); }
+  if (feasibleIdx.length === 0) return null;
+
+  // Map original cycle index → LP variable index (-1 if infeasible)
+  const varIdx = new Array(n).fill(-1);
+  feasibleIdx.forEach((i, fi) => { varIdx[i] = fi; });
+
+  // Objective: maximise total transplants
+  let lp = 'Maximize\n obj:';
+  for (let fi = 0; fi < feasibleIdx.length; fi++) {
+    const coef = matches[feasibleIdx[fi]].pairs.length;
+    lp += fi === 0 ? ` ${coef} x${fi}` : ` + ${coef} x${fi}`;
+  }
+
+  // Capacity constraints — use pre-cached keyToCycles (Idea 2)
+  lp += '\nSubject To\n';
+  let ci = 0;
+  for (let ki = 0; ki < lpCache.keys.length; ki++) {
+    const key = lpCache.keys[ki];
+    const cap = state[key] || 0;
+    if (cap <= 0) continue;
+    const vars = lpCache.keyToCycles[ki]
+      .filter(j => varIdx[j] >= 0)
+      .map(j => `x${varIdx[j]}`);
+    if (vars.length === 0) continue;
+    lp += ` c${ci}: ${vars.join(' + ')} <= ${cap}\n`;
+    ci++;
+  }
+
+  // Per-variable upper bounds (encodes threshold reserve)
+  lp += 'Bounds\n';
+  for (let fi = 0; fi < feasibleIdx.length; fi++) {
+    lp += ` 0 <= x${fi} <= ${ubs[feasibleIdx[fi]]}\n`;
+  }
+
+  // All decision variables are non-negative integers
+  lp += 'General\n';
+  lp += ' ' + feasibleIdx.map((_, fi) => `x${fi}`).join(' ') + '\n';
+  lp += 'End\n';
+
+  return { lp, feasibleIdx };
+}
+
+/**
+ * ILP matching pass — HiGHS-based solver.
+ *
+ * Ideas 5 & 6: before invoking HiGHS, the LP relaxation is solved with the
+ *   pure-JS simplex.  If its value equals the greedy lower bound (within 0.5),
+ *   the greedy solution is provably optimal and the expensive HiGHS call is
+ *   skipped entirely.
+ *
+ * Falls back to performMatchingILPBnB on any HiGHS error or non-optimal
+ * status, passing the pre-built lpCache so the B&B avoids rebuilding it.
+ */
+function performMatchingILPHighs(state, matches, types, kPairCycles, lpCache) {
+  const n = matches.length;
+  if (!n) {
+    const mc = {}, mu = {};
+    types.forEach(t => { mc[t] = 0; mu[t] = 0; });
+    return { newState: Object.assign({}, state), matchedCounts: mc, matchedUtilities: mu,
+             matchUseCounts: {}, matchedCountsPair: {}, matchedUtilitiesPair: {} };
+  }
+
+  // --- Greedy lower bound ---
+  const remG = Object.assign({}, state);
+  const greedyX = new Array(n).fill(0);
+  let greedyScore = 0;
   for (let i = 0; i < n; i++) {
-    const use = bestX[i];
-    if (use <= 0) continue;
-    const m = matches[i];
-    const label = m.pairs.join('+');
-    for (const key of m.pairs) {
-      s[key] = (s[key] || 0) - use;
-      const pt = key.split('_')[0];
-      matchedCounts[pt] = (matchedCounts[pt] || 0) + use;
-      matchedUtilities[pt] = (matchedUtilities[pt] || 0) + use * (m.patUtil[key] || 0);
-      matchedCountsPair[key] = (matchedCountsPair[key] || 0) + use;
-      matchedUtilitiesPair[key] = (matchedUtilitiesPair[key] || 0) + use * (m.patUtil[key] || 0);
-    }
-    matchUseCounts[label] = (matchUseCounts[label] || 0) + use;
+    const use = maxUseForCycle(matches[i], remG, kPairCycles);
+    greedyX[i] = use;
+    greedyScore += use * matches[i].pairs.length;
+    for (const key of matches[i].pairs) remG[key] = (remG[key] || 0) - use;
   }
-  return { newState: s, matchedCounts, matchedUtilities, matchUseCounts, matchedCountsPair, matchedUtilitiesPair };
+
+  // Ideas 5 & 6: LP bound check — skip HiGHS when greedy is certifiably optimal.
+  // Idea 5: solve the LP relaxation at the root (fast pure-JS simplex).
+  // Idea 6: if LP value ≤ greedy + 0.5 the greedy solution is integer-optimal.
+  // Pass kPairCycles so the LP bound reflects the actual per-cycle reserves,
+  // giving a tighter bound and allowing more HiGHS skips when k_pair > 0.
+  const lpBound = solveLPRelaxation(lpCache, state, 0, kPairCycles);
+  if (lpBound <= greedyScore + 0.5) {
+    return applyMatchingSolution(greedyX, state, matches, types);
+  }
+
+  // Build LP string and call HiGHS
+  const built = buildMatchingLP(matches, state, kPairCycles, lpCache);
+  if (!built) {
+    // Nothing feasible (greedyScore must be 0)
+    return applyMatchingSolution(greedyX, state, matches, types);
+  }
+
+  let result;
+  try {
+    result = hiSolver.solve(built.lp);
+  } catch (_) {
+    return performMatchingILPBnB(state, matches, types, kPairCycles, lpCache);
+  }
+
+  if (!result || result.Status !== 'Optimal') {
+    return performMatchingILPBnB(state, matches, types, kPairCycles, lpCache);
+  }
+
+  // Extract rounded integer solution
+  const { feasibleIdx } = built;
+  const bestX = new Array(n).fill(0);
+  for (let fi = 0; fi < feasibleIdx.length; fi++) {
+    const col = result.Columns['x' + fi];
+    if (col) bestX[feasibleIdx[fi]] = Math.round(col.Primal);
+  }
+  return applyMatchingSolution(bestX, state, matches, types);
+}
+
+/**
+ * ILP matching pass: dispatches to the HiGHS solver when it has been loaded
+ * successfully, otherwise falls back to the built-in branch-and-bound.
+ * lpCache should be provided (built once per run via buildLPCache); if
+ * omitted it is constructed on-the-fly.
+ */
+function performMatchingILP(state, matches, types, kPairCycles, lpCache) {
+  if (!lpCache) lpCache = buildLPCache(matches);
+  return hiSolver
+    ? performMatchingILPHighs(state, matches, types, kPairCycles, lpCache)
+    : performMatchingILPBnB(state, matches, types, kPairCycles, lpCache);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Uniform k_pair reduction — speeds up matching when k_pair is the same for
+// every cycle that touches a given pair type.
+//
+// Key insight: if k_{c,key} = k for ALL cycles c that contain pair key `key`,
+// then the per-cycle reserve constraint x_c ≤ state[key] - k is equivalent to
+// reducing the global capacity: Σ x_c ≤ state[key] - k (capacity constraint
+// absorbs the per-cycle bound).  We therefore subtract k from state[key] and
+// drop the k_pair entry for `key` from kPairCycles.  If ALL k_pair entries are
+// uniform, reducedKPC is null and the solver runs with no k_pair overhead —
+// as fast as if no k_pair were set.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Scan every cycle that appears in matches.  For each pair key, collect the
+ * k_pair value contributed by every cycle that contains it (0 when not in
+ * kPairCycles).  A key is "uniformly reducible" when all those values are the
+ * same AND that common value is > 0.
+ *
+ * Returns { reductions: Map<key,k>, reducedKPC } where:
+ *   reductions  – Map of pair key → k for every uniformly-reducible key
+ *   reducedKPC  – kPairCycles with the uniform keys stripped out; null when
+ *                 none of the original per-cycle constraints remain.
+ *
+ * Returns null when there are no uniformly-reducible keys.
+ */
+function buildKPairReductions(kPairCycles, matches) {
+  if (!kPairCycles) return null;
+
+  // For every pair key, determine whether k_pair is the same across all cycles
+  // that contain it.  A cycle without a kPairCycles entry contributes k = 0.
+  const keyK = new Map(); // key → common k value, or null (= non-uniform)
+  for (const m of matches) {
+    const kp = kPairCycles[m.label];
+    for (const key of m.pairs) {
+      const k = kp ? (kp[key] || 0) : 0;
+      if (!keyK.has(key)) {
+        keyK.set(key, k);
+      } else if (keyK.get(key) !== k) {
+        keyK.set(key, null); // different values → non-uniform
+      }
+    }
+  }
+
+  // Collect uniform non-zero reductions
+  const reductions = new Map();
+  for (const [key, k] of keyK) {
+    if (k !== null && k > 0) reductions.set(key, k);
+  }
+  if (reductions.size === 0) return null;
+
+  // Build a trimmed kPairCycles that contains only the non-uniform keys
+  let hasAny = false;
+  const reducedKPC = {};
+  for (const [label, kp] of Object.entries(kPairCycles)) {
+    const newKP = {};
+    let hasEntry = false;
+    for (const [key, k] of Object.entries(kp)) {
+      if (!reductions.has(key)) { newKP[key] = k; hasEntry = true; }
+    }
+    if (hasEntry) { reducedKPC[label] = newKP; hasAny = true; }
+  }
+
+  return { reductions, reducedKPC: hasAny ? reducedKPC : null };
+}
+
+/**
+ * Return a copy of state with each uniformly-reducible pair key's count
+ * decreased by its reduction k (clamped to 0).
+ */
+function applyKPairStateReduction(state, reductions) {
+  const s = Object.assign({}, state);
+  for (const [key, k] of reductions) s[key] = Math.max(0, (s[key] || 0) - k);
+  return s;
+}
+
+/**
+ * After running matching on a reduced state, translate the result's newState
+ * back into the original (unreduced) coordinate system.
+ *
+ * For every key: the amount USED = reducedState[key] − result.newState[key].
+ * The true remaining stock = origState[key] − used.
+ * All other fields (matchedCounts, matchUseCounts, …) depend only on the cycle
+ * use-counts, not on the state, so they are copied unchanged.
+ */
+function restoreMatchNewState(origState, reducedState, matchResult) {
+  const origNewState = Object.assign({}, origState);
+  for (const key of Object.keys(origState)) {
+    // The solver consumed from reducedState, so used ≥ 0 by construction
+    // (reducedState is derived from origState by subtracting a non-negative k,
+    //  and the solver never returns a newState larger than its starting state).
+    const used = Math.max(0, (reducedState[key] || 0) - (matchResult.newState[key] || 0));
+    origNewState[key] = Math.max(0, (origState[key] || 0) - used);
+  }
+  return Object.assign({}, matchResult, { newState: origNewState });
 }
 
 /**
@@ -585,6 +1017,13 @@ function runSimulation(settings) {
   const masterRng = mulberry32(masterSeed);
 
   const matches = generateMatches(types, utilityMatrix, maxCycleLength || 3, selfMatchEnabled);
+  // Pre-compute the static LP constraint structure once for the whole run (Idea 2).
+  const lpCache = (matchingMode === 'ilp') ? buildLPCache(matches) : null;
+  // Pre-compute uniform k_pair reductions: if k_pair is the same for every
+  // cycle that touches a pair key, just shrink that key's pool by k and drop
+  // the per-cycle constraint.  When ALL k_pair entries are uniform, the ILP
+  // runs with zero k_pair overhead (as fast as if no k_pair were set).
+  const kprInfo = buildKPairReductions(kPairCycles, matches);
 
   // All pair keys (non-same-type), canonical order — must be stable so that
   // seedForKey(roundDropSeed, idx) maps to the same pair type every call.
@@ -592,7 +1031,6 @@ function runSimulation(settings) {
   for (const p of types) for (const d of types) if (p !== d) pairKeys.push(p + '_' + d);
 
   const totalRounds = warmupRounds + simRounds;
-  const doMatch = (matchingMode === 'ilp') ? performMatchingILP : performMatching;
 
   for (let rep = 0; rep < numRepetitions; rep++) {
     if (stopFlag) return;
@@ -625,10 +1063,19 @@ function runSimulation(settings) {
         aState[key] = (aState[key] || 0) + arr;
       }
 
-      // 2. Cycle matching
-      const gMatch = doMatch(gState, matches, types, null);
+      // 2. Cycle matching — pass lpCache only on the ILP path
+      const gMatch = matchingMode === 'ilp'
+        ? performMatchingILP(gState, matches, types, null, lpCache)
+        : performMatching(gState, matches, types, null);
       gState = gMatch.newState;
-      const aMatch = doMatch(aState, matches, types, kPairCycles);
+      // Apply uniform k_pair reductions: reduce alt pool by k for uniform-k keys,
+      // solve with the trimmed kPairCycles, then map newState back to original coords.
+      const aStateIn = kprInfo ? applyKPairStateReduction(aState, kprInfo.reductions) : aState;
+      const aKPC = kprInfo ? kprInfo.reducedKPC : kPairCycles;
+      const aMatchRaw = matchingMode === 'ilp'
+        ? performMatchingILP(aStateIn, matches, types, aKPC, lpCache)
+        : performMatching(aStateIn, matches, types, aKPC);
+      const aMatch = kprInfo ? restoreMatchNewState(aState, aStateIn, aMatchRaw) : aMatchRaw;
       aState = aMatch.newState;
 
       // 3. Self-matching (after cycles, before dropout)
@@ -698,11 +1145,14 @@ function runSensitivity(settings) {
     : ((Date.now() ^ (Math.random() * 0xFFFFFFFF | 0)) >>> 0);
 
   const matches = generateMatches(types, utilityMatrix, maxCycleLength || 3, selfMatchEnabled);
+  // Pre-compute the static LP constraint structure once for the whole sweep (Idea 2).
+  const lpCache = (matchingMode === 'ilp') ? buildLPCache(matches) : null;
+  // Pre-compute uniform k_pair reductions (kPairCycles is fixed across all sweep values).
+  const kprInfo = buildKPairReductions(kPairCycles, matches);
   const pairKeys = [];
   for (const p of types) for (const d of types) if (p !== d) pairKeys.push(p + '_' + d);
 
   const totalRounds = warmupRounds + simRounds;
-  const doMatch = (matchingMode === 'ilp') ? performMatchingILP : performMatching;
 
   const step   = Math.max(1, sweepStep || 1);
   const maxVal = Math.max(0, sweepMax  || 10);
@@ -755,8 +1205,17 @@ function runSensitivity(settings) {
           gS[key] = (gS[key] || 0) + arr;
           aS[key] = (aS[key] || 0) + arr;
         }
-        const gM = doMatch(gS, matches, types, null);          gS = gM.newState;
-        const aM = doMatch(aS, matches, types, kPairCycles);   aS = aM.newState;
+        const gM = matchingMode === 'ilp'
+          ? performMatchingILP(gS, matches, types, null, lpCache)
+          : performMatching(gS, matches, types, null);
+        gS = gM.newState;
+        const aSIn = kprInfo ? applyKPairStateReduction(aS, kprInfo.reductions) : aS;
+        const aKPC = kprInfo ? kprInfo.reducedKPC : kPairCycles;
+        const aMRaw = matchingMode === 'ilp'
+          ? performMatchingILP(aSIn, matches, types, aKPC, lpCache)
+          : performMatching(aSIn, matches, types, aKPC);
+        const aM = kprInfo ? restoreMatchNewState(aS, aSIn, aMRaw) : aMRaw;
+        aS = aM.newState;
         const gSM = performSelfMatching(gS, types, utilityMatrix, selfMatchEnabled, null);   gS = gSM.newState;
         const aSM = performSelfMatching(aS, types, utilityMatrix, selfMatchEnabled, sSelf); aS = aSM.newState;
         const gV = Object.assign({}, gS), aV = Object.assign({}, aS);
@@ -816,15 +1275,20 @@ function runSensitivity(settings) {
   self.postMessage({ type: 'sensitivity_complete' });
 }
 
-self.onmessage = function (e) {
+self.onmessage = async function (e) {
+  // Handle stop immediately without waiting for HiGHS to load.
+  if (e.data.type === 'stop') { stopFlag = true; return; }
+
+  // Wait for HiGHS initialisation before starting any simulation.
+  // If loading failed, hiSolver stays null and the B&B is used instead.
+  await hiReadyPromise;
+
   if (e.data.type === 'start') {
     try { runSimulation(e.data.settings); }
     catch (err) { self.postMessage({ type: 'error', message: err.message }); }
   } else if (e.data.type === 'sensitivity_start') {
     try { runSensitivity(e.data.settings); }
     catch (err) { self.postMessage({ type: 'error', message: err.message }); }
-  } else if (e.data.type === 'stop') {
-    stopFlag = true;
   }
 };
 
