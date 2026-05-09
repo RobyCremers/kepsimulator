@@ -1182,6 +1182,8 @@ function runSensitivity(settings) {
     const gMatchedPair = {}, gDroppedPair = {}, aMatchedPair = {}, aDroppedPair = {};
     types.forEach(t => { gMatchedType[t] = 0; gDroppedType[t] = 0; aMatchedType[t] = 0; aDroppedType[t] = 0; });
     pairKeys.forEach(k => { gMatchedPair[k] = 0; gDroppedPair[k] = 0; aMatchedPair[k] = 0; aDroppedPair[k] = 0; });
+    // Per-rep arrays for p-value computation in the UI
+    const gPerRep = [], aPerRep = [];
     let nReps = 0;
 
     for (let rep = 0; rep < numRepetitions; rep++) {
@@ -1230,18 +1232,30 @@ function runSensitivity(settings) {
       }
 
       // Accumulate raw totals across repetitions
+      const gRepMT = {}, gRepDT = {}, aRepMT = {}, aRepDT = {};
+      const gRepMP = {}, gRepDP = {}, aRepMP = {}, aRepDP = {};
       types.forEach(t => {
         gMatchedType[t] += gStats.matchedCounts[t] || 0;
         gDroppedType[t] += gStats.droppedCounts[t] || 0;
         aMatchedType[t] += aStats.matchedCounts[t] || 0;
         aDroppedType[t] += aStats.droppedCounts[t] || 0;
+        gRepMT[t] = gStats.matchedCounts[t] || 0;
+        gRepDT[t] = gStats.droppedCounts[t] || 0;
+        aRepMT[t] = aStats.matchedCounts[t] || 0;
+        aRepDT[t] = aStats.droppedCounts[t] || 0;
       });
       pairKeys.forEach(k => {
         gMatchedPair[k] += gStats.matchedCountsPair[k] || 0;
         gDroppedPair[k] += gStats.droppedCountsPair[k] || 0;
         aMatchedPair[k] += aStats.matchedCountsPair[k] || 0;
         aDroppedPair[k] += aStats.droppedCountsPair[k] || 0;
+        gRepMP[k] = gStats.matchedCountsPair[k] || 0;
+        gRepDP[k] = gStats.droppedCountsPair[k] || 0;
+        aRepMP[k] = aStats.matchedCountsPair[k] || 0;
+        aRepDP[k] = aStats.droppedCountsPair[k] || 0;
       });
+      gPerRep.push({ matchedByType: gRepMT, droppedByType: gRepDT, matchedByPair: gRepMP, droppedByPair: gRepDP });
+      aPerRep.push({ matchedByType: aRepMT, droppedByType: aRepDT, matchedByPair: aRepMP, droppedByPair: aRepDP });
       nReps++;
     }
 
@@ -1269,6 +1283,8 @@ function runSensitivity(settings) {
         matchedByPair: avgObj(aMatchedPair, nReps),
         droppedByPair: avgObj(aDroppedPair, nReps),
       },
+      greedyPerRep: gPerRep,
+      altPerRep: aPerRep,
     });
   }
 
