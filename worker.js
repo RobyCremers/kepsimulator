@@ -859,24 +859,22 @@ function mergeMatchResults(cycleResult, selfResult, types) {
  * Apply dropout to remaining unmatched pairs (single-policy version).
  * Now also tracks per-pair dropped counts.
  */
-function applyDropout(state, types, departureProbs, departurePenalties, rng) {
+function applyDropout(state, types, departureProbs, rng) {
   const s = Object.assign({}, state);
-  const droppedCounts = {}, droppedPenalties = {}, droppedCountsPair = {};
-  types.forEach(t => { droppedCounts[t] = 0; droppedPenalties[t] = 0; });
+  const droppedCounts = {}, droppedCountsPair = {};
+  types.forEach(t => { droppedCounts[t] = 0; });
 
   for (const key of Object.keys(s)) {
     const cnt = s[key] || 0;
     if (cnt <= 0) continue;
     const pt = key.split('_')[0];
     const p = departureProbs[pt] || 0;
-    const pen = departurePenalties[pt] || 0;
     const dropped = binomial(cnt, p, rng);
     s[key] -= dropped;
     droppedCounts[pt] += dropped;
-    droppedPenalties[pt] += dropped * pen;
     droppedCountsPair[key] = (droppedCountsPair[key] || 0) + dropped;
   }
-  return { newState: s, droppedCounts, droppedPenalties, droppedCountsPair };
+  return { newState: s, droppedCounts, droppedCountsPair };
 }
 
 /**
@@ -896,11 +894,11 @@ function applyDropout(state, types, departureProbs, departurePenalties, rng) {
  * pairKeysList must be the ordered canonical list of pair keys (same for every
  * call) so that indices are consistent and seeds match between policies.
  */
-function applyDropoutCRN(gState, aState, types, departureProbs, departurePenalties, roundSeed, pairKeysList) {
+function applyDropoutCRN(gState, aState, types, departureProbs, roundSeed, pairKeysList) {
   const gs = Object.assign({}, gState);
   const as = Object.assign({}, aState);
-  const gdc = {}, adc = {}, gdp = {}, adp = {}, gdcp = {}, adcp = {};
-  types.forEach(t => { gdc[t] = 0; adc[t] = 0; gdp[t] = 0; adp[t] = 0; });
+  const gdc = {}, adc = {}, gdcp = {}, adcp = {};
+  types.forEach(t => { gdc[t] = 0; adc[t] = 0; });
 
   for (let idx = 0; idx < pairKeysList.length; idx++) {
     const key = pairKeysList[idx];
@@ -909,7 +907,6 @@ function applyDropoutCRN(gState, aState, types, departureProbs, departurePenalti
     if (gCnt <= 0 && aCnt <= 0) continue;
     const pt = key.split('_')[0];
     const p = departureProbs[pt] || 0;
-    const pen = departurePenalties[pt] || 0;
 
     // Independent RNG for this pair type, derived from the round seed
     const keySeed = seedForKey(roundSeed, idx);
@@ -931,20 +928,19 @@ function applyDropoutCRN(gState, aState, types, departureProbs, departurePenalti
     gs[key] -= gD;
     as[key] -= aD;
     gdc[pt] += gD; adc[pt] += aD;
-    gdp[pt] += gD * pen; adp[pt] += aD * pen;
     gdcp[key] = (gdcp[key] || 0) + gD;
     adcp[key] = (adcp[key] || 0) + aD;
   }
   return {
-    gResult: { newState: gs, droppedCounts: gdc, droppedPenalties: gdp, droppedCountsPair: gdcp },
-    aResult: { newState: as, droppedCounts: adc, droppedPenalties: adp, droppedCountsPair: adcp },
+    gResult: { newState: gs, droppedCounts: gdc, droppedCountsPair: gdcp },
+    aResult: { newState: as, droppedCounts: adc, droppedCountsPair: adcp },
   };
 }
 
 function initStats(types, pairKeys) {
   const o = {
     matchedCounts: {}, matchedUtilities: {},
-    droppedCounts: {}, droppedPenalties: {},
+    droppedCounts: {},
     matchUseCounts: {},
     matchedCountsPair: {}, matchedUtilitiesPair: {},
     droppedCountsPair: {},
@@ -953,7 +949,7 @@ function initStats(types, pairKeys) {
   };
   types.forEach(t => {
     o.matchedCounts[t] = 0; o.matchedUtilities[t] = 0;
-    o.droppedCounts[t] = 0; o.droppedPenalties[t] = 0;
+    o.droppedCounts[t] = 0;
     o.remainingCountsType[t] = 0;
     o.arrivedCounts[t] = 0;
   });
@@ -970,7 +966,6 @@ function addStats(acc, matchResult, dropResult, types, pairKeys, remainingState,
     acc.matchedCounts[t] += matchResult.matchedCounts[t] || 0;
     acc.matchedUtilities[t] += matchResult.matchedUtilities[t] || 0;
     acc.droppedCounts[t] += dropResult.droppedCounts[t] || 0;
-    acc.droppedPenalties[t] += dropResult.droppedPenalties[t] || 0;
     if (remainingState) {
       let remT = 0;
       for (const k of (pairKeys || [])) if (k.split('_')[0] === t) remT += remainingState[k] || 0;
@@ -1006,7 +1001,7 @@ let stopFlag = false;
  */
 function runSimulation(settings) {
   stopFlag = false;
-  const { types, arrivalRates, utilityMatrix, departureProbs, departurePenalties,
+  const { types, arrivalRates, utilityMatrix, departureProbs,
           warmupRounds, simRounds, numRepetitions, kPairCycles,
           selfMatchEnabled, kSelf, maxCycleLength, matchingMode } = settings;
 
@@ -1093,7 +1088,7 @@ function runSimulation(settings) {
       // each pair type gets its own seed via seedForKey(roundDropSeed, idx).
       const roundDropSeed = (rngDropoutMaster() * 0x100000000) >>> 0;
       const { gResult: gDrop, aResult: aDrop } = applyDropoutCRN(
-        gState, aState, types, departureProbs, departurePenalties, roundDropSeed, pairKeys);
+        gState, aState, types, departureProbs, roundDropSeed, pairKeys);
       gState = gDrop.newState;
       aState = aDrop.newState;
 
@@ -1135,7 +1130,7 @@ function runSimulation(settings) {
  */
 function runSensitivity(settings) {
   stopFlag = false;
-  const { types, arrivalRates, utilityMatrix, departureProbs, departurePenalties,
+  const { types, arrivalRates, utilityMatrix, departureProbs,
           warmupRounds, simRounds, numRepetitions, kPairCycles,
           selfMatchEnabled, maxCycleLength, matchingMode,
           sweepMode, sweepSelfKey, sweepMax, sweepStep, sweepKSelfBase } = settings;
@@ -1223,7 +1218,7 @@ function runSensitivity(settings) {
         const gV = Object.assign({}, gS), aV = Object.assign({}, aS);
         const rds = (rngDM() * 0x100000000) >>> 0;
         const { gResult: gD, aResult: aD } = applyDropoutCRN(
-          gS, aS, types, departureProbs, departurePenalties, rds, pairKeys);
+          gS, aS, types, departureProbs, rds, pairKeys);
         gS = gD.newState; aS = aD.newState;
         if (round >= warmupRounds) {
           addStats(gStats, mergeMatchResults(gM, gSM, types), gD, types, pairKeys, gV);
